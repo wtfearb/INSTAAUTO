@@ -1,12 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { TenantRow } from "@/db/types";
 import { decryptToken, verifyCronAuth } from "@/lib/crypto";
 import { ensureDefaultTenantSeeded, ingestCommentEvent } from "@/lib/ingestion";
 import { fetchLatestMediaComments, MetaApiError } from "@/lib/meta-api";
+import { drainOutboundJobs } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   if (!verifyCronAuth(req)) {
@@ -86,6 +88,16 @@ export async function GET(req: NextRequest) {
         error: err instanceof Error ? err.message : "Failed to poll comments",
       });
     }
+  }
+
+  if (summary.enqueued > 0) {
+    after(async () => {
+      try {
+        await drainOutboundJobs();
+      } catch (err) {
+        console.error("after() drainOutboundJobs error:", err);
+      }
+    });
   }
 
   return NextResponse.json({ ok: true, summary });

@@ -207,26 +207,59 @@ export async function exchangeUnifiedLoginCode(
     method: "GET",
   });
 
-  // 2. Exchange for long-lived token (60 days)
-  const longParams = new URLSearchParams({
-    grant_type: "fb_exchange_token",
-    client_id: appId,
-    client_secret: appSecret,
-    fb_exchange_token: shortRes.access_token,
-  });
-  const longRes = await graphRequest<{
-    access_token: string;
-    expires_in?: number;
-  }>(`${GRAPH_BASE}/oauth/access_token?${longParams.toString()}`, {
-    method: "GET",
-  });
+  // 2. Exchange for long-lived token (60 days); BISU tokens from Unified Login
+  // cannot be exchanged via fb_exchange_token and are already long-lived/system tokens.
+  let token = shortRes.access_token;
+  let expiresInSeconds: number | null = shortRes.expires_in ?? null;
 
-  const userToken = longRes.access_token || shortRes.access_token;
+  try {
+    const longParams = new URLSearchParams({
+      grant_type: "fb_exchange_token",
+      client_id: appId,
+      client_secret: appSecret,
+      fb_exchange_token: shortRes.access_token,
+    });
+    const longRes = await graphRequest<{
+      access_token: string;
+      expires_in?: number;
+    }>(`${GRAPH_BASE}/oauth/access_token?${longParams.toString()}`, {
+      method: "GET",
+    });
+    if (longRes.access_token) {
+      token = longRes.access_token;
+      expiresInSeconds = longRes.expires_in ?? expiresInSeconds;
+    }
+  } catch {
+    // Fall back cleanly to shortRes.access_token and shortRes.expires_in ?? null
+  }
 
-  // 3. Discover linked Facebook Page -> Instagram Business Account
+  // 3a. Unified Login BISU lookup: /me/assigned_instagram_accounts
+  try {
+    const assignedRes = await graphRequest<{
+      data?: Array<{ id?: string; username?: string }>;
+    }>(`${GRAPH_BASE}/me/assigned_instagram_accounts?fields=id,username`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const acct = assignedRes.data?.[0];
+    if (acct?.id) {
+      return {
+        igAccountId: acct.id,
+        igUsername: acct.username ?? "instagram_account",
+        accessToken: token,
+        expiresInSeconds,
+      };
+    }
+  } catch {
+    // Fall back to /me/accounts Page -> instagram_business_account lookup
+  }
+
+  // 3b. Fallback: Discover linked Facebook Page -> Instagram Business Account
   const accountsParams = new URLSearchParams({
     fields: "id,name,access_token,instagram_business_account{id,username}",
-    access_token: userToken,
+    access_token: token,
   });
   const pagesRes = await graphRequest<{
     data?: Array<{
@@ -254,8 +287,11 @@ export async function exchangeUnifiedLoginCode(
 
   return {
     igAccountId: match.instagram_business_account.id,
-    igUsername: match.instagram_business_account.username ?? match.name ?? "instagram_account",
-    accessToken: match.access_token ?? userToken,
-    expiresInSeconds: longRes.expires_in ?? shortRes.expires_in ?? null,
+    igUsername:
+      match.instagram_business_account.username ??
+      match.name ??
+      "instagram_account",
+    accessToken: match.access_token ?? token,
+    expiresInSeconds,
   };
 }

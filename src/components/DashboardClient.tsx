@@ -126,6 +126,7 @@ export default function DashboardClient() {
       config_id: cfg.metaConfigId,
       redirect_uri: cfg.redirectUri,
       response_type: "code",
+      prompt: "login",
     });
     return `https://www.facebook.com/v26.0/dialog/oauth?${params.toString()}`;
   }, [data?.oauthConfig]);

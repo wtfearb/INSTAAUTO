@@ -4,6 +4,7 @@ import { drainOutboundJobs } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 async function handleDrain(req: NextRequest) {
   if (!verifyCronAuth(req)) {

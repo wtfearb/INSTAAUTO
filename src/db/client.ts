@@ -38,9 +38,7 @@ function getPool(): Pool {
     ssl: isLocal ? false : { rejectUnauthorized: false },
   });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalThis.__pgPool = pool;
-  }
+  globalThis.__pgPool = pool;
 
   return pool;
 }

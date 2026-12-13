@@ -21,11 +21,18 @@ export interface DrainSummary {
 
 export async function drainOutboundJobs(): Promise<DrainSummary> {
   const claimedJobs = await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE outbound_jobs
+       SET status = 'PENDING', updated_at = NOW()
+       WHERE status = 'PROCESSING'
+         AND updated_at < NOW() - INTERVAL '5 minutes'`
+    );
+
     const res = await client.query<OutboundJobRow>(
       `SELECT * FROM outbound_jobs
        WHERE status = 'PENDING' AND scheduled_for <= NOW()
        ORDER BY scheduled_for ASC, created_at ASC
-       LIMIT 20
+       LIMIT 10
        FOR UPDATE SKIP LOCKED`
     );
 
@@ -229,6 +236,7 @@ export async function drainOutboundJobs(): Promise<DrainSummary> {
 
         if (
           err.code === 4 ||
+          err.code === 17 ||
           err.code === 32 ||
           err.code === 429 ||
           err.httpStatus === 429

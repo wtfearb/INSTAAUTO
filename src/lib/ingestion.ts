@@ -77,6 +77,14 @@ export async function ingestCommentEvent(
       return { status: "ignored_unknown_tenant", jobsCreated: 0 };
     }
 
+    if (
+      input.commenterUsername &&
+      tenant.ig_username &&
+      input.commenterUsername.toLowerCase() === tenant.ig_username.toLowerCase()
+    ) {
+      return { status: "ignored_self", jobsCreated: 0 };
+    }
+
     const eventRes = await client.query<{ id: string }>(
       `INSERT INTO webhook_events (tenant_id, event_id, event_type, payload)
        VALUES ($1, $2, $3, $4::jsonb)
