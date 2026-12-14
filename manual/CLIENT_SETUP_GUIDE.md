@@ -1,0 +1,151 @@
+# INSTAAUTO client setup guide
+
+One client = one copy of this repo, one Meta app, one Supabase database, one Vercel project and the client's own
+Razorpay or Cashfree account. Money from buyers goes straight to the client. Nothing is shared between clients.
+
+Plan about 2 hours for the first client. Steps marked **(client)** need the client signed in to their own account.
+
+---
+
+## 0. What the client needs first
+
+- An Instagram **professional** account (Business or Creator).
+- For Facebook Login for Business: a Facebook Page linked to that Instagram account. For Instagram Login: no Page needed.
+- A Razorpay or Cashfree account in their own name with KYC finished (test keys work before KYC).
+- A domain or subdomain for the store (for example `shop.theirbrand.in`). A `*.vercel.app` address works for testing.
+- An email address for buyer questions (shown on every store page).
+
+## 1. Copy the code
+
+1. Copy this repository to a new **private** repo for the client (GitHub "Use this template" or a fresh clone pushed to a
+   new repo). Keep the base repo as the template you improve; pull its updates into each copy later.
+2. Never commit `.env.local` or real ids into the repo or the `manual/` notes.
+
+## 2. Database (Supabase)
+
+1. Create a Supabase project (region close to India, for example Mumbai).
+2. In SQL editor, run `supabase/migrations/0001_initial_schema.sql`, then `0002_production_funnel.sql`, in that order.
+3. Copy the **Transaction pooler** connection string (port 6543) into `DATABASE_URL`.
+
+## 3. Meta app (client)
+
+Done in the client's own Meta developer account so the app runs on Standard Access for their own Instagram account.
+That avoids App Review and Business Verification, as long as it only serves their account.
+
+1. **(client)** Create a developer account at developers.facebook.com, then **Create app** (type Business).
+2. **(client)** Add the **Instagram** product. Pick the login type:
+   - *Instagram Login* (simplest, no Page): set `META_API_HOST=instagram`.
+   - *Facebook Login for Business*: create a login configuration for Instagram, put its id in `META_CONFIG_ID`, leave
+     `META_API_HOST` empty.
+3. **(client)** In **App roles**, add you as **Developer** so you can set it up. The client stays the admin and owner.
+4. Set the app's URLs (use the store domain):
+   - OAuth redirect: `https://DOMAIN/api/auth/meta/callback`
+   - Privacy policy: `https://DOMAIN/privacy`
+   - Data deletion instructions: `https://DOMAIN/data-deletion`
+5. Webhooks (optional, makes DMs faster): callback `https://DOMAIN/api/webhooks/instagram`, verify token =
+   `WEBHOOK_VERIFY_TOKEN`, subscribe to `messages` and `comments`. Meta's docs say comment webhooks need Advanced Access,
+   so the app also **polls chosen posts every 5 minutes**; that is what makes it work without App Review.
+6. Copy the App ID and App secret into `META_APP_ID` and `META_APP_SECRET`.
+7. **(client)** Switch the app to **Live** (Publish) once the privacy URLs are set.
+
+## 4. Payment account (client)
+
+Start with test keys, switch to live keys only after a full test order.
+
+**Razorpay**
+1. **(client)** Dashboard → API keys → generate. Put them in `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`.
+2. **(client)** Webhooks → add `https://DOMAIN/api/payments/webhook/razorpay`, choose a secret (put the same text in
+   `RAZORPAY_WEBHOOK_SECRET`), tick events `order.paid`, `payment.captured`, `payment.failed`.
+3. Set `PAYMENT_GATEWAY=razorpay`.
+
+**Cashfree**
+1. **(client)** Developers → API keys. Put them in `CASHFREE_APP_ID` and `CASHFREE_SECRET_KEY`.
+2. **(client)** Webhooks → add `https://DOMAIN/api/payments/webhook/cashfree` for payment success and failure.
+3. Set `PAYMENT_GATEWAY=cashfree` and `CASHFREE_ENV=sandbox` (later `production`).
+4. Cashfree may ask the client to whitelist the store domain before live payments work.
+
+The order page also asks the gateway for the status, so a late or missed webhook still ends in the right state.
+
+## 5. Deploy (Vercel)
+
+1. Import the client's repo into a new Vercel project.
+2. Add every value from `.env.example`. Make the secrets with `openssl rand -hex 32`
+   (`TOKEN_ENCRYPTION_KEY`, `CRON_SECRET`, `WEBHOOK_VERIFY_TOKEN`, `ADMIN_PASSWORD`).
+3. Add the domain and set `PUBLIC_BASE_URL` to it (no trailing slash). Redeploy.
+4. Check Vercel's plan terms: the Hobby plan is meant for non-commercial use, so a paying client probably needs Pro.
+
+## 6. Scheduled jobs
+
+Vercel runs `/api/cron/refresh-token` once a day (in `vercel.json`). The two frequent jobs run from Supabase `pg_cron`
+(or cron-job.org). In Supabase, enable the `pg_cron` and `pg_net` extensions, store the cron secret in Vault as
+`cron_secret`, then run:
+
+```sql
+select cron.schedule('instaauto-drain', '* * * * *', $$
+  select net.http_post(
+    url := 'https://DOMAIN/api/worker/drain',
+    headers := jsonb_build_object('Authorization', 'Bearer ' ||
+      (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret'))
+  );
+$$);
+
+select cron.schedule('instaauto-poll', '*/5 * * * *', $$
+  select net.http_get(
+    url := 'https://DOMAIN/api/cron/poll-comments',
+    headers := jsonb_build_object('Authorization', 'Bearer ' ||
+      (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret'))
+  );
+$$);
+```
+
+## 7. First run in /admin
+
+Open `https://DOMAIN/admin` (any username, password = `ADMIN_PASSWORD`).
+
+1. **Settings**: press **Connect Instagram** and log in as the client's account. Fill store name, tagline, logo link,
+   colour, support email and WhatsApp number. Keep pace at the default (10 a minute) or lower.
+2. Copy the connected account id into `IG_ACCOUNT_ID` in Vercel so the deployment only ever serves that account.
+3. **Products**: add the product, its price and how buyers get it (access link, WhatsApp or "I'll contact them").
+4. **Posts**: refresh and switch on the posts to watch.
+5. **Campaigns**: create one per post with the trigger word, the first DM (`{name}` and `{link}`) and the product.
+   Start with **approval mode** (auto-send off) for the first day.
+6. **Overview** should show no warnings.
+
+## 8. Test before going live
+
+1. Use a **second Instagram account that has no role on the Meta app**. Comment the trigger word on a watched post.
+   This is the real check that Standard Access works for buyers; do not skip it.
+2. Approve it in **Comments**, check the DM arrives with the link, open it, buy with test keys.
+3. Check **Orders**, the access link on the order page, and the funnel numbers on **Overview**.
+4. Switch the payment keys to live, buy once for ₹1 to ₹10 with a real product, refund it from the gateway dashboard.
+5. Turn on auto-send in the campaign.
+
+## 9. Running it
+
+- **Pause everything**: Settings → paused. Jobs wait and resume when unpaused.
+- **Queue**: "Check this" means the send may or may not have gone; look in Instagram before retrying.
+- **Meta limits**: one private reply per comment, within 7 days of the comment; about 750 DMs an hour per account.
+- **Instagram Login tokens** last 60 days and refresh daily by cron; Overview warns before they run out.
+- **Data deletion requests**: delete that person's rows by Instagram username:
+
+```sql
+delete from conversations where ig_username = 'their_username'
+  or igsid in (select igsid from comments where username = 'their_username');
+delete from webhook_events where payload::text like '%"their_username"%';
+delete from comments where username = 'their_username';
+update tracked_links set username = null, igsid = null where username = 'their_username';
+```
+
+## 10. Moving your own live setup to this version
+
+1. Rotate the secrets that were exposed before (Meta app secret, any access token pasted in a terminal, cron secret,
+   webhook verify token, admin password) and make the base repo private; old ids remain in git history.
+2. Run `0002_production_funnel.sql` on the existing database.
+3. Add the new variables (`TOKEN_ENCRYPTION_KEY`, `ADMIN_PASSWORD`, payment keys, `PUBLIC_BASE_URL`).
+4. The old code could encrypt the stored token with the app secret. If Overview says the token can't be read, either set
+   `ALLOW_LEGACY_TOKEN_KEY=1` before rotating the app secret, or simply press **Connect Instagram** again.
+
+## 11. Updating clients later
+
+Each client has their own copy and deployment, so every fix is rolled out per client: merge the base repo into the
+client repo, run any new migration file on their database, and redeploy. Keep a list of clients and their versions.

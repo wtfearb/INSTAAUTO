@@ -1,5 +1,8 @@
 # MetaAuto (`wtfearb/INSTAAUTO`)
 
+> **Setting up a new client or moving to the funnel version?** Follow [`CLIENT_SETUP_GUIDE.md`](./CLIENT_SETUP_GUIDE.md).
+
+
 **Official Meta Graph API `v26.0` Instagram Comment-to-DM & DM Automation Platform**  
 *Self-hosted on Next.js 15 (Vercel Hobby) + Supabase PostgreSQL 16 (`pg_cron` + `pg_net` + Vault)*
 
