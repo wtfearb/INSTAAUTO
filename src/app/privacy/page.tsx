@@ -1,63 +1,77 @@
 import type { Metadata } from "next";
+import StoreShell from "@/components/store/StoreShell";
+import { loadStore } from "@/lib/store";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy — MetaAuto",
-};
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Privacy policy" };
 
-export default function PrivacyPage() {
+/**
+ * Template privacy policy for one store. It describes what this app actually stores.
+ * Each client should read it, set PRIVACY_EFFECTIVE_DATE, and have it checked for their business.
+ */
+export default async function PrivacyPage() {
+  const store = await loadStore().catch(() => null);
+  const s = store?.settings ?? null;
+  const name = s?.store_name || process.env.STORE_NAME || "This store";
+  const contact = s?.support_email;
+  const date = process.env.PRIVACY_EFFECTIVE_DATE || "the date this store went live";
+
   return (
-    <article className="mx-auto max-w-3xl space-y-6 rounded-xl border border-zinc-800 bg-zinc-900/50 p-6 sm:p-8">
-      <div className="space-y-2 border-b border-zinc-800 pb-4">
-        <h1 className="text-2xl font-semibold text-white">Privacy Policy</h1>
-        <p className="text-xs text-zinc-400">
-          Effective Date: December 12, 2026
-        </p>
-      </div>
+    <StoreShell settings={s}>
+      <article className="space-y-5 rounded-xl border border-zinc-200 bg-white p-5 text-sm leading-relaxed text-zinc-700">
+        <header className="space-y-1">
+          <h1 className="text-2xl font-bold text-zinc-900">Privacy policy</h1>
+          <p className="text-xs text-zinc-500">{name} · effective from {date}</p>
+        </header>
 
-      <section className="space-y-2 text-sm leading-relaxed text-zinc-300">
-        <h2 className="text-base font-medium text-white">1. Data We Collect</h2>
-        <p>
-          MetaAuto connects to Meta&apos;s Instagram Graph API via Facebook
-          Login for Business (Unified Login). We store only the minimum data
-          required to operate Comment-to-DM and Direct Message automations:
-        </p>
-        <ul className="list-disc space-y-1 pl-5 text-zinc-400">
-          <li>
-            Your Instagram Business Account ID, username, and encrypted OAuth
-            access token.
-          </li>
-          <li>
-            Webhook event identifiers (<code>comment_id</code>,{" "}
-            <code>message_id</code>) and payloads solely for idempotency
-            deduplication and rule execution.
-          </li>
-          <li>
-            Instagram-scoped user IDs (IGSID) and 24-hour messaging window
-            timestamps for active conversation state management.
-          </li>
-        </ul>
-      </section>
+        <section className="space-y-2">
+          <h2 className="font-semibold text-zinc-900">What we collect</h2>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              When you comment on or message our Instagram account: your Instagram username, the account id Instagram gives us,
+              the text of the comment or message, and when it was sent.
+            </li>
+            <li>When you open a link we sent you: that it was opened and when.</li>
+            <li>When you buy: your name, email, mobile number, what you bought and the amount.</li>
+          </ul>
+          <p>
+            Payments are handled by our payment provider (Razorpay or Cashfree). We never see or store your card, UPI or bank
+            details; we only receive whether the payment succeeded and its reference number.
+          </p>
+        </section>
 
-      <section className="space-y-2 text-sm leading-relaxed text-zinc-300">
-        <h2 className="text-base font-medium text-white">2. How We Use Data</h2>
-        <p>
-          Data is used exclusively to match incoming comments and messages
-          against your configured automation rules and deliver replies via{" "}
-          <code>graph.facebook.com/v26.0</code>. We never sell, rent, or share
-          Instagram user data with third parties.
-        </p>
-      </section>
+        <section className="space-y-2">
+          <h2 className="font-semibold text-zinc-900">How we use it</h2>
+          <p>
+            To reply to your comment or message, send you the link you asked for, process your order, deliver what you bought,
+            and help you if something goes wrong. We count clicks and sales to see which posts work. We don&apos;t sell your data
+            or share it with anyone except the payment provider and the services that run this website.
+          </p>
+        </section>
 
-      <section className="space-y-2 text-sm leading-relaxed text-zinc-300">
-        <h2 className="text-base font-medium text-white">
-          3. Security &amp; Retention
-        </h2>
-        <p>
-          Access tokens are encrypted at rest using AES-256-GCM. Webhook
-          payloads are verified with HMAC-SHA256 (<code>X-Hub-Signature-256</code>
-          ). You may revoke access or request deletion at any time.
-        </p>
-      </section>
-    </article>
+        <section className="space-y-2">
+          <h2 className="font-semibold text-zinc-900">Security and how long we keep it</h2>
+          <p>
+            Our Instagram access key is stored encrypted. Messages from Instagram and the payment provider are checked with
+            their signatures before we act on them. We keep conversation data only as long as needed to run our replies, and
+            order records as long as the law requires for accounting.
+          </p>
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="font-semibold text-zinc-900">Your choices</h2>
+          <p>
+            You can ask us to delete your data at any time. See <a className="underline" href="/data-deletion">data deletion</a>
+            {contact ? (
+              <>
+                {" "}or email <a className="underline" href={`mailto:${contact}`}>{contact}</a>.
+              </>
+            ) : (
+              "."
+            )}
+          </p>
+        </section>
+      </article>
+    </StoreShell>
   );
 }

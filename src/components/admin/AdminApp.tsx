@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import CampaignsTab from "./CampaignsTab";
 import CommentsTab from "./CommentsTab";
+import OrdersTab from "./OrdersTab";
 import OverviewTab from "./OverviewTab";
 import PostsTab from "./PostsTab";
+import ProductsTab from "./ProductsTab";
 import QueueTab from "./QueueTab";
 import SettingsTab from "./SettingsTab";
 import { api } from "./ui";
@@ -12,8 +14,10 @@ import { api } from "./ui";
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "posts", label: "Posts" },
+  { key: "products", label: "Products" },
   { key: "campaigns", label: "Campaigns" },
   { key: "comments", label: "Comments" },
+  { key: "orders", label: "Orders" },
   { key: "queue", label: "Queue" },
   { key: "settings", label: "Settings" },
 ] as const;
@@ -65,8 +69,10 @@ export default function AdminApp({ notice }: { notice: string | null }) {
       </nav>
       {tab === "overview" && <OverviewTab />}
       {tab === "posts" && <PostsTab />}
+      {tab === "products" && <ProductsTab />}
       {tab === "campaigns" && <CampaignsTab />}
       {tab === "comments" && <CommentsTab />}
+      {tab === "orders" && <OrdersTab />}
       {tab === "queue" && <QueueTab />}
       {tab === "settings" && <SettingsTab account={account} />}
     </div>

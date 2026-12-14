@@ -1,51 +1,40 @@
 import type { Metadata } from "next";
+import StoreShell from "@/components/store/StoreShell";
+import { loadStore } from "@/lib/store";
 
-export const metadata: Metadata = {
-  title: "Data Deletion Instructions — MetaAuto",
-};
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Data deletion" };
 
-export default function DataDeletionPage() {
+/** Data deletion instructions (Meta asks every app for this page). */
+export default async function DataDeletionPage() {
+  const store = await loadStore().catch(() => null);
+  const s = store?.settings ?? null;
+  const contact = s?.support_email;
+  const ig = store?.tenant.ig_username;
+
   return (
-    <article className="mx-auto max-w-3xl space-y-6 rounded-xl border border-zinc-800 bg-zinc-900/50 p-6 sm:p-8">
-      <div className="space-y-2 border-b border-zinc-800 pb-4">
-        <h1 className="text-2xl font-semibold text-white">
-          User Data Deletion Instructions
-        </h1>
-        <p className="text-xs text-zinc-400">
-          Meta Platform Compliance &amp; Account Removal
-        </p>
-      </div>
-
-      <section className="space-y-3 text-sm leading-relaxed text-zinc-300">
+    <StoreShell settings={s}>
+      <article className="space-y-5 rounded-xl border border-zinc-200 bg-white p-5 text-sm leading-relaxed text-zinc-700">
+        <h1 className="text-2xl font-bold text-zinc-900">Delete your data</h1>
+        <p>To have your data removed, send us a request with your Instagram username (and your order id if you bought something):</p>
+        <ul className="list-disc space-y-1 pl-5">
+          {contact && (
+            <li>
+              Email <a className="underline" href={`mailto:${contact}?subject=Data%20deletion%20request`}>{contact}</a>, or
+            </li>
+          )}
+          <li>Send a direct message to {ig ? `@${ig}` : "our Instagram account"} saying &ldquo;delete my data&rdquo;.</li>
+        </ul>
         <p>
-          MetaAuto respects your privacy and provides full control over your
-          Instagram Business Account data, automation rules, conversation logs,
-          and webhook records.
+          We delete your comments, messages, link history and conversation records within 30 days and confirm when it&apos;s
+          done. Order records may be kept where the law requires them for accounting.
         </p>
-        <h2 className="text-base font-medium text-white">
-          How to Remove Your Data
-        </h2>
-        <ol className="list-decimal space-y-2 pl-5 text-zinc-400">
-          <li>
-            Open your Facebook Account &rarr;{" "}
-            <strong className="text-zinc-200">
-              Settings &amp; Privacy &rarr; Settings &rarr; Business Integrations
-            </strong>
-            .
-          </li>
-          <li>
-            Locate <strong className="text-zinc-200">MetaAuto</strong> and click{" "}
-            <strong className="text-zinc-200">Remove</strong> to revoke OAuth
-            permissions immediately.
-          </li>
-          <li>
-            To purge all stored tenant records, automation rules, webhook
-            events, conversations, and outbound jobs from PostgreSQL, contact
-            your workspace administrator or delete the corresponding row in the{" "}
-            <code>tenants</code> table (cascades to all dependent tables).
-          </li>
-        </ol>
-      </section>
-    </article>
+        <h2 className="font-semibold text-zinc-900">Stop us using your Instagram data</h2>
+        <p>
+          You can also stop all automated messages from us by blocking or restricting our account in Instagram, or by deleting
+          your comment.
+        </p>
+      </article>
+    </StoreShell>
   );
 }
