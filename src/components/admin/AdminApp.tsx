@@ -1,0 +1,74 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import CampaignsTab from "./CampaignsTab";
+import CommentsTab from "./CommentsTab";
+import OverviewTab from "./OverviewTab";
+import PostsTab from "./PostsTab";
+import QueueTab from "./QueueTab";
+import SettingsTab from "./SettingsTab";
+import { api } from "./ui";
+
+const TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "posts", label: "Posts" },
+  { key: "campaigns", label: "Campaigns" },
+  { key: "comments", label: "Comments" },
+  { key: "queue", label: "Queue" },
+  { key: "settings", label: "Settings" },
+] as const;
+type TabKey = (typeof TABS)[number]["key"];
+
+export default function AdminApp({ notice }: { notice: string | null }) {
+  const [tab, setTab] = useState<TabKey>("overview");
+  const [account, setAccount] = useState<{ username: string; tokenStatus: string } | null>(null);
+  const [connected, setConnected] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const fromHash = window.location.hash.replace("#", "") as TabKey;
+    if (TABS.some((t) => t.key === fromHash)) setTab(fromHash);
+    api<{ account: { username: string }; token: { status: string } }>(`/api/admin/health`)
+      .then((h) => {
+        setAccount({ username: h.account.username, tokenStatus: h.token.status });
+        setConnected(true);
+      })
+      .catch(() => setConnected(false));
+  }, []);
+
+  function go(k: TabKey) {
+    setTab(k);
+    window.history.replaceState(null, "", `#${k}`);
+  }
+
+  return (
+    <div className="space-y-4">
+      {notice && (
+        <p className="rounded-md border border-indigo-700 bg-indigo-950/40 px-3 py-2 text-xs text-indigo-200">{notice}</p>
+      )}
+      {connected === false && tab !== "settings" && (
+        <p className="rounded-md border border-amber-700 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+          No Instagram account is connected yet. Open Settings and press Connect Instagram.
+        </p>
+      )}
+      <nav className="flex flex-wrap gap-1 border-b border-zinc-800">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => go(t.key)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${
+              tab === t.key ? "border-indigo-500 text-white" : "border-transparent text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      {tab === "overview" && <OverviewTab />}
+      {tab === "posts" && <PostsTab />}
+      {tab === "campaigns" && <CampaignsTab />}
+      {tab === "comments" && <CommentsTab />}
+      {tab === "queue" && <QueueTab />}
+      {tab === "settings" && <SettingsTab account={account} />}
+    </div>
+  );
+}

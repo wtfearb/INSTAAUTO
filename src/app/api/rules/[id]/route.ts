@@ -12,6 +12,13 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   is_active: (v) => bool(v, "is_active"),
   auto_send: (v) => bool(v, "auto_send"),
   once_per_user: (v) => bool(v, "once_per_user"),
+  match_type: (v) => {
+    const m = str(v, "match_type", { required: true })!;
+    if (!["EXACT", "CONTAINS", "STARTS_WITH", "REGEX", "ANY"].includes(m)) {
+      throw new InputError("match_type is not valid");
+    }
+    return m;
+  },
   trigger_keyword: (v) => str(v, "trigger_keyword", { max: 200 }),
   dm_text: (v) => str(v, "dm_text", { max: 900, required: true }),
   followup_text: (v) => str(v, "followup_text", { max: 900 }),

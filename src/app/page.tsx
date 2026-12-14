@@ -1,5 +1,6 @@
-import DashboardClient from "@/components/DashboardClient";
+import { redirect } from "next/navigation";
 
+/** Temporary: the public storefront replaces this in the next stage. */
 export default function HomePage() {
-  return <DashboardClient />;
+  redirect("/admin");
 }
