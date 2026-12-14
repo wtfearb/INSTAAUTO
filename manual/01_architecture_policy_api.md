@@ -6,10 +6,10 @@
 | **Project** | MetaAuto — Instagram Comment-to-DM & DM Automation Engine |
 | **Lifecycle Phase** | Phase 1 (Single-Account Production Engine) |
 | **Status** | Production-Verified (Live as of December 13, 2026) |
-| **Production Target** | `@vakratunda_.mahakaya` (`IG_ACCOUNT_ID: 17841435855127115`) |
-| **Meta App** | Vakratunda Automation (`META_APP_ID: 1505900924942089`) |
-| **Unified Login Config** | `Instagram API (Unified login)` (`META_CONFIG_ID: 1710933550386209`) |
-| **Business Portfolio** | Telugu Bhakti • Daily Devotion (`business_id: 1328854533639303`) |
+| **Production Target** | `@<your_account>` (`IG_ACCOUNT_ID: <IG_ACCOUNT_ID>`) |
+| **Meta App** | <Meta app name> (`META_APP_ID: <META_APP_ID>`) |
+| **Unified Login Config** | `Instagram API (Unified login)` (`META_CONFIG_ID: <META_CONFIG_ID>`) |
+| **Business Portfolio** | <Business portfolio> (`business_id: <BUSINESS_ID>`) |
 | **API Specification** | Meta Graph API `v26.0` (`https://graph.facebook.com/v26.0`) |
 | **Direct Meta API Cost** | ₹0 (Owned Professional Account under Standard Access) |
 
@@ -53,7 +53,7 @@ Meta does not issue a static developer API key. Server-to-Meta authentication re
 
 | Credential | Scope & Visibility | Exact Role in MetaAuto | Lifecycle & Rotation Rule |
 | :--- | :--- | :--- | :--- |
-| `META_APP_ID` | Public (`1505900924942089`) | Identifies the Meta App in OAuth dialog URLs and Graph requests | Static per Meta App |
+| `META_APP_ID` | Public (`<META_APP_ID>`) | Identifies the Meta App in OAuth dialog URLs and Graph requests | Static per Meta App |
 | `META_APP_SECRET` | Strictly Server-Side | Exchanges OAuth authorization `code` for access tokens; computes `X-Hub-Signature-256` HMAC-SHA256 | Static unless manually rotated in Meta Basic Settings |
 | `META_ACCESS_TOKEN` | Strictly Server-Side (Encrypted at rest) | Sent as `Authorization: Bearer <token>` on all Graph API v26.0 calls | BISU token or 1-hour short-lived token exchanged for 60-day long-lived token; Error Code `190` on expiry |
 | `TOKEN_ENCRYPTION_KEY` | Strictly Server-Side (32-byte hex) | Encrypts/decrypts tenant OAuth tokens stored in PostgreSQL (`src/lib/crypto.ts`) | Decoupled from `META_APP_SECRET` so rotating Meta's App Secret never invalidates encrypted database tokens |
@@ -66,7 +66,7 @@ Meta does not issue a static developer API key. Server-to-Meta authentication re
 | **Meta App Review** | **Not required** | **Mandatory** (screencasts + policy review for `instagram_basic`, `instagram_manage_messages`, `instagram_manage_comments`) |
 | **Business Verification** | **Not required** | **Mandatory** inside Meta Business Portfolio |
 | **Tech Provider Onboarding** | **Not required** | **Required** via Meta's *Become a Tech Provider* flow |
-| **Connected Accounts** | Owned Professional account (`@vakratunda_.mahakaya`) | Unlimited external client accounts via Unified Login |
+| **Connected Accounts** | Owned Professional account (`@<your_account>`) | Unlimited external client accounts via Unified Login |
 
 ---
 
@@ -140,20 +140,20 @@ Because Meta allows a **7-day (168-hour)** window to deliver a Private Reply aft
 ```text
 +-----------------------------------------------------------------------------------+
 |                                  INSTAGRAM USER                                   |
-|  (1) Comments "LINK" on @vakratunda_.mahakaya post/reel   OR   (2) Sends DM/Tap   |
+|  (1) Comments "LINK" on @<your_account> post/reel   OR   (2) Sends DM/Tap   |
 +-----------------------------------------+-----------------------------------------+
                                           |
                                           v
 +-----------------------------------------------------------------------------------+
 |                        META PLATFORM (Graph API v26.0)                            |
-|   App: Vakratunda Automation (1505900924942089) | Config: 1710933550386209        |
+|   App: <Meta app name> (<META_APP_ID>) | Config: <META_CONFIG_ID>        |
 +------------------+---------------------------------------------+------------------+
                    | (A) Real-Time HTTPS POST                    ^ (D) Outbound API
                    |     X-Hub-Signature-256 (HMAC-SHA256)       |     Bearer Token
                    v                                             |
 +-----------------------------------------------------------------------------------+
 |                   NEXT.JS 15 SERVERLESS BACKEND (Vercel Hobby)                    |
-|                        [https://instaauto-sandy.vercel.app](https://instaauto-sandy.vercel.app)                         |
+|                        [https://<your-app>.vercel.app](https://<your-app>.vercel.app)                         |
 |                                                                                   |
 |  [POST /api/webhooks/instagram]  [GET /api/cron/poll-comments]  [POST /api/worker]|
 |   1. Raw body HMAC verify         1. Bearer CRON_SECRET auth     1. Reclaim >5m   |
@@ -168,7 +168,7 @@ Because Meta allows a **7-day (168-hour)** window to deliver a Private Reply aft
                    | SQL over Transaction Pooler (:6543, max: 5) ^
                    v                                             |
 +-----------------------------------------------------------------------------------+
-|                     SUPABASE POSTGRESQL 16 (wqsktcdkkpkbkkvmxifk)                 |
+|                     SUPABASE POSTGRESQL 16 (<SUPABASE_PROJECT_REF>)                 |
 |  Tables (RLS ON): tenants | automation_rules | webhook_events | conversations |   |
 |                   outbound_jobs                                                   |
 |  Scheduler:       pg_cron + pg_net (every 5 min) + Supabase Vault (CRON_SECRET)   |
@@ -206,7 +206,7 @@ A frequent silent failure for solo developers building on Meta's API is the **St
 
 ### 6.2 Phase 1 Two-Layer Solution (Without App Review)
 MetaAuto eliminates missed public leads without waiting weeks for SaaS App Review by combining two mechanisms:
-1. **Live Mode for Owned Account:** After populating `App domains`, `Privacy policy URL`, `User data deletion URL`, and `Category` in Meta Basic Settings, the app (`Vakratunda Automation`) is switched to **Published (Live)** mode while keeping only `@vakratunda_.mahakaya` connected.
+1. **Live Mode for Owned Account:** After populating `App domains`, `Privacy policy URL`, `User data deletion URL`, and `Category` in Meta Basic Settings, the app (`<Meta app name>`) is switched to **Published (Live)** mode while keeping only `@<your_account>` connected.
 2. **Autonomous 5-Minute Polling Fallback:** Supabase `pg_cron` + `pg_net` triggers `GET /api/cron/poll-comments` every 5 minutes, fetching recent media (`GET /v26.0/<IG_ID>/media`) and comments (`GET /v26.0/<MEDIA_ID>/comments`). Every discovered comment passes through the exact same deduplication (`webhook_events`) and dual-key self-loop guard (`ingestion.ts`) as real-time webhooks, guaranteeing **exactly-once Private Reply delivery** whether the webhook arrived instantly or was recovered via polling.
 
 ---
@@ -244,7 +244,7 @@ const isValid =
 
 ### 7.2 Outbound Private Reply (Comment-to-DM) Contract
 ```http
-POST [https://graph.facebook.com/v26.0/17841435855127115/messages](https://graph.facebook.com/v26.0/17841435855127115/messages)
+POST [https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/messages](https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/messages)
 Authorization: Bearer <META_ACCESS_TOKEN>
 Content-Type: application/json
 
@@ -266,9 +266,9 @@ Content-Type: application/json
 ### 7.3 Unified Login OAuth Popup URL Contract
 ```text
 [https://www.facebook.com/dialog/oauth](https://www.facebook.com/dialog/oauth)
-  ?client_id=1505900924942089
-  &config_id=1710933550386209
-  &redirect_uri=[https://instaauto-sandy.vercel.app/api/auth/meta/callback](https://instaauto-sandy.vercel.app/api/auth/meta/callback)
+  ?client_id=<META_APP_ID>
+  &config_id=<META_CONFIG_ID>
+  &redirect_uri=[https://<your-app>.vercel.app/api/auth/meta/callback](https://<your-app>.vercel.app/api/auth/meta/callback)
   &response_type=code
   &display=popup
   &prompt=login
@@ -277,13 +277,13 @@ Content-Type: application/json
 ### 7.4 Two-Step Content Publishing Contract (Phase 2 Expansion Reference)
 ```http
 # Step 1: Create media container -> returns { "id": "<CONTAINER_ID>" }
-POST [https://graph.facebook.com/v26.0/17841435855127115/media](https://graph.facebook.com/v26.0/17841435855127115/media)
+POST [https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/media](https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/media)
   ?image_url=[https://cdn.yourdomain.com/post.jpg](https://cdn.yourdomain.com/post.jpg)
   &caption=Hello
   &access_token=<META_ACCESS_TOKEN>
 
 # Step 2: Publish container
-POST [https://graph.facebook.com/v26.0/17841435855127115/media_publish](https://graph.facebook.com/v26.0/17841435855127115/media_publish)
+POST [https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/media_publish](https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/media_publish)
   ?creation_id=<CONTAINER_ID>
   &access_token=<META_ACCESS_TOKEN>
 ```

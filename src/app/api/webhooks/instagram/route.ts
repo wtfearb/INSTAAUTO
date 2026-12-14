@@ -118,6 +118,7 @@ export async function POST(req: NextRequest) {
           text: change.value.text ?? "",
           commenterIgsid: change.value.from?.id ?? null,
           commenterUsername: change.value.from?.username ?? null,
+          commentedAt: new Date().toISOString(),
           eventType: "COMMENT",
           rawPayload: change as unknown as Record<string, unknown>,
         });
@@ -136,11 +137,7 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      const text =
-        msg.message?.text ??
-        msg.postback?.title ??
-        msg.postback?.payload ??
-        "";
+      const text = msg.message?.text ?? msg.postback?.title ?? "";
 
       const outcome = await ingestMessageEvent({
         igAccountId,
@@ -149,6 +146,7 @@ export async function POST(req: NextRequest) {
         text,
         isEcho: Boolean(msg.message?.is_echo),
         isQuickReply: Boolean(msg.message?.quick_reply || msg.postback),
+        quickReplyPayload: msg.message?.quick_reply?.payload ?? msg.postback?.payload ?? null,
         rawPayload: msg as unknown as Record<string, unknown>,
       });
       outcomes.push(outcome);

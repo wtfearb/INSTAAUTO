@@ -6,7 +6,7 @@
 | **Project** | MetaAuto — Instagram Comment-to-DM & DM Automation Engine |
 | **Lifecycle Scope** | Phase 1 End-to-End (Red-Team Audit → Vercel/Supabase Deploy → Meta Go-Live → Autonomous Cron) |
 | **Audited & Production Repos** | `nabhilabs/METAAUTO` (Pre-Hardening) → `wtfearb/INSTAAUTO` (`commit 375bbb0`, Production) |
-| **Target Account & Meta App** | `@vakratunda_.mahakaya` (`17841435855127115`) · Vakratunda Automation (`1505900924942089`) |
+| **Target Account & Meta App** | `@<your_account>` (`<IG_ACCOUNT_ID>`) · <Meta app name> (`<META_APP_ID>`) |
 | **Total Incidents Catalogued** | **10** (2 Blocker · 2 High · 4 Medium · 1 Low · 1 Informational) |
 | **Resolution Rate** | **10 / 10 Mitigated or Resolved** (1 security follow-up queued: `INC-07` token rotation) |
 
@@ -36,10 +36,10 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
 | **INC-02** | BLOCKER | Code Audit | `src/lib/meta-api.ts:210-253`, `DashboardClient.tsx` | Unified Login BISU token exchange crash & legacy `/me/accounts` lookup | **Patched (`375bbb0`)** |
 | **INC-03** | HIGH | Code Audit | `src/lib/worker.ts`, 3 API routes | Stranded `PROCESSING` locks, `LIMIT 20` timeout risk & missing Meta error code `17` | **Patched (`375bbb0`)** |
 | **INC-04** | MEDIUM | Code Audit | `src/lib/ingestion.ts`, `poll-comments/route.ts` | Polled-comment self-loop bypass & delayed drain after polling | **Patched (`375bbb0`)** |
-| **INC-05** | MEDIUM | DB Setup | Supabase `public.*` (`wqsktcdkkpkbkkvmxifk`) | Placeholder handle (`@default_ig_account`), RLS disabled & synthetic `comment_test_%` rows | **Resolved (SQL)** |
+| **INC-05** | MEDIUM | DB Setup | Supabase `public.*` (`<SUPABASE_PROJECT_REF>`) | Placeholder handle (`@default_ig_account`), RLS disabled & synthetic `comment_test_%` rows | **Resolved (SQL)** |
 | **INC-06** | INFO | Meta Wiring | Meta Section 3 Webhooks & Ingestion | Built-in Meta Test button returned `200 OK` while dashboard stayed at `0` events | **Verified Expected** |
 | **INC-07** | HIGH | Subscription | Windows PowerShell (`graph.facebook.com`) | Local DNS outage during `subscribed_apps` call & raw `EAA...` token pasted inline | **Mitigated (Rotation Queued)** |
-| **INC-08** | LOW | Meta Publish | Meta App Dashboard (`1505900924942089`) | Empty `Register a new redirect URL` UI ambiguity & missing `Category` blocking Publish | **Resolved (Meta UI)** |
+| **INC-08** | LOW | Meta Publish | Meta App Dashboard (`<META_APP_ID>`) | Empty `Register a new redirect URL` UI ambiguity & missing `Category` blocking Publish | **Resolved (Meta UI)** |
 | **INC-09** | MEDIUM | Cron Setup | Supabase Vault (`vault.secrets`) | Duplicate key constraint (`ERROR: 23505`) on `metaauto_cron_secret` | **Resolved (`vault.update_secret`)** |
 | **INC-10** | MEDIUM | Cron Setup | Supabase `pg_net` → Vercel Cron Routes | First scheduled tick (`15:20:00 UTC`) returned `401 Unauthorized` before Vault update | **Resolved (`200 OK` at `15:25:00`)** |
 
@@ -64,7 +64,7 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
   ```ts
   globalThis.__pgPool = pool;
   ```
-* **Verification:** Production deployment on `instaauto-sandy.vercel.app` sustained real-time webhooks, dashboard refreshes, and 5-minute autonomous polling/drain cycles with zero Pooler exhaustion or timeout errors.
+* **Verification:** Production deployment on `<your-app>.vercel.app` sustained real-time webhooks, dashboard refreshes, and 5-minute autonomous polling/drain cycles with zero Pooler exhaustion or timeout errors.
 * **Permanent Engineering Guardrail:** Every serverless database client in Phase 2/3 must cache its singleton pool unconditionally on `globalThis` and target Supabase's IPv4 Pooler (`:6543`), never direct IPv6 `:5432`.
 
 ---
@@ -82,7 +82,7 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
   1. Wrapped `fb_exchange_token` in `try/catch` (`src/lib/meta-api.ts:215-257`), falling back cleanly to `shortRes.access_token` and `shortRes.expires_in ?? null`.
   2. Queried `GET https://graph.facebook.com/v26.0/me/assigned_instagram_accounts?fields=id,username` with `Authorization: Bearer ${token}` first, falling back to `/me/accounts` only if empty or errored.
   3. Added `prompt: "login"` to `DashboardClient.tsx:129`.
-* **Verification:** Inspected the live production OAuth button URL on `https://instaauto-sandy.vercel.app/`, confirming `v26.0/dialog/oauth`, `config_id=1710933550386209`, exact Vercel callback `redirect_uri`, and `prompt=login`.
+* **Verification:** Inspected the live production OAuth button URL on `https://<your-app>.vercel.app/`, confirming `v26.0/dialog/oauth`, `config_id=<META_CONFIG_ID>`, exact Vercel callback `redirect_uri`, and `prompt=login`.
 * **Permanent Engineering Guardrail:** All Graph API requests must pin `https://graph.facebook.com/v26.0` and treat `fb_exchange_token` as best-effort for Unified Login flows.
 
 ---
@@ -140,8 +140,8 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
 ### INC-05 — Tenant Handle Desync (`@default_ig_account`), Disabled RLS & Synthetic Test Rows
 
 * **Severity:** `MEDIUM` | **Stage:** Post-Deploy Database Hardening
-* **Affected System:** Supabase PostgreSQL 16 (`wqsktcdkkpkbkkvmxifk`, `public.*` schema)
-* **Observed Symptom:** Live dashboard (`https://instaauto-sandy.vercel.app/`) displayed `@default_ig_account` instead of `@vakratunda_.mahakaya`, showed 2 `FAILED` `comment_test_*` jobs from local pre-deploy tests, and lacked explicit Row Level Security (RLS) on the 5 `public.*` tables.
+* **Affected System:** Supabase PostgreSQL 16 (`<SUPABASE_PROJECT_REF>`, `public.*` schema)
+* **Observed Symptom:** Live dashboard (`https://<your-app>.vercel.app/`) displayed `@default_ig_account` instead of `@<your_account>`, showed 2 `FAILED` `comment_test_*` jobs from local pre-deploy tests, and lacked explicit Row Level Security (RLS) on the 5 `public.*` tables.
 * **Root Cause:** Initial tenant bootstrap used placeholder handle `default_ig_account` (which would also weaken `INC-04`'s username self-loop guard), local smoke tests targeted the same database, and `0001_initial_schema.sql` did not enable RLS on `public.*`.
 * **Exact Resolution:** Executed a single hardening & cleanup SQL pass in Supabase SQL Editor:
   ```sql
@@ -152,13 +152,13 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
   ALTER TABLE public.outbound_jobs ENABLE ROW LEVEL SECURITY;
 
   UPDATE public.tenants
-  SET ig_username = 'vakratunda_.mahakaya'
-  WHERE ig_account_id = '17841435855127115';
+  SET ig_username = '<your_account>'
+  WHERE ig_account_id = '<IG_ACCOUNT_ID>';
 
   DELETE FROM public.outbound_jobs WHERE recipient_ref LIKE 'comment_test_%';
   DELETE FROM public.webhook_events WHERE event_id LIKE 'comment_test_%';
   ```
-* **Verification:** Refreshing the dashboard immediately displayed **`@vakratunda_.mahakaya`** (`ACTIVE`, ID `17841435855127115`, Rate cap `12 /min`), `Outbound Jobs (0)`, and `Webhook Events (0)`.
+* **Verification:** Refreshing the dashboard immediately displayed **`@<your_account>`** (`ACTIVE`, ID `<IG_ACCOUNT_ID>`, Rate cap `12 /min`), `Outbound Jobs (0)`, and `Webhook Events (0)`.
 * **Permanent Engineering Guardrail:** Include `ENABLE ROW LEVEL SECURITY` directly inside every future migration file (`0002_*.sql+`) and isolate local smoke-test runs from production Supabase instances.
 
 ---
@@ -168,8 +168,8 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
 * **Severity:** `INFO` (Expected Behavior — Operator Diagnostics) | **Stage:** Meta Webhook Verification
 * **Affected System:** Meta App Dashboard Section 3 (*Configure webhooks*) & `/api/webhooks/instagram`
 * **Observed Symptom:** Clicking **Test** on `comments` and `messages` in Meta returned `HTTP 200 OK`, yet `Webhook Events` on the MetaAuto dashboard remained `(0)`.
-* **Root Cause:** Meta's built-in Test button transmits synthetic placeholder IDs (`232323232`, `23245`, `"0"`) instead of `@vakratunda_.mahakaya`'s real ID (`17841435855127115`). MetaAuto validates HMAC-SHA256, acknowledges with `200 OK` (preventing Meta retry storms), and intentionally discards unregistered tenant IDs so dummy payloads never pollute `webhook_events`.
-* **Exact Resolution:** Verified live ingestion end-to-end using a real comment (`18199074502403364`) from a secondary Instagram account, immediately recording `Webhook Events (1)` and `2/2 SENT`.
+* **Root Cause:** Meta's built-in Test button transmits synthetic placeholder IDs (`232323232`, `23245`, `"0"`) instead of `@<your_account>`'s real ID (`<IG_ACCOUNT_ID>`). MetaAuto validates HMAC-SHA256, acknowledges with `200 OK` (preventing Meta retry storms), and intentionally discards unregistered tenant IDs so dummy payloads never pollute `webhook_events`.
+* **Exact Resolution:** Verified live ingestion end-to-end using a real comment (`<comment_id_1>`) from a secondary Instagram account, immediately recording `Webhook Events (1)` and `2/2 SENT`.
 * **Permanent Engineering Guardrail:** Document clearly in operator onboarding playbooks that Meta's **Test** button validates TLS + HMAC + `200 OK` reachability only—live persistence must be verified with a real account comment.
 
 ---
@@ -177,7 +177,7 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
 ### INC-07 — PowerShell DNS Resolution Failure & Inline Access Token Exposure
 
 * **Severity:** `HIGH` (Security Hygiene) | **Stage:** Account Webhook Subscription
-* **Affected System:** Windows PowerShell (`C:\WINDOWS\system32`) → `https://graph.facebook.com/v26.0/17841435855127115/subscribed_apps`
+* **Affected System:** Windows PowerShell (`C:\WINDOWS\system32`) → `https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/subscribed_apps`
 * **Observed Error Output:**
   ```text
   Invoke-RestMethod : The remote name could not be resolved: 'graph.facebook.com'
@@ -190,9 +190,9 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
   1. Transient local internet/DNS drop (open Meta browser tabs simultaneously displayed *"You are currently offline"*).
   2. The literal `EAA...` Meta Access Token was pasted directly inline into the PowerShell command (exposing it in terminal history and chat logs).
 * **Exact Resolution:**
-  1. Restored internet connectivity and switched to `C:\Users\mahip\OneDrive\Desktop\METAAUTO`.
+  1. Restored internet connectivity and switched to `<project folder>`.
   2. Loaded `.env.local` into process-scoped memory (`[Environment]::SetEnvironmentVariable(..., 'Process')`) and referenced `Bearer $env:META_ACCESS_TOKEN`.
-  3. Re-ran `POST` and `GET /v26.0/17841435855127115/subscribed_apps`, confirming `success : True` and `subscribed_fields: ["comments", "messages"]`.
+  3. Re-ran `POST` and `GET /v26.0/<IG_ACCOUNT_ID>/subscribed_apps`, confirming `success : True` and `subscribed_fields: ["comments", "messages"]`.
   4. Queued immediate access token rotation via **Connect Instagram (Unified Login)** / Meta Section 2 token regeneration (tracked in Document 07).
 * **Permanent Engineering Guardrail:** Never paste raw Bearer tokens into shell arguments, scripts, or chat transcripts. Standardize on process-scoped `.env.local` loaders and rotate any token immediately upon accidental plaintext exposure.
 
@@ -201,12 +201,12 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
 ### INC-08 — Redirect URL Box Ambiguity & Missing `Category` Blocking Live Publish
 
 * **Severity:** `LOW` | **Stage:** Meta App Configuration & Go-Live
-* **Affected System:** Meta for Developers UI (`Vakratunda Automation`, App ID `1505900924942089`)
+* **Affected System:** Meta for Developers UI (`<Meta app name>`, App ID `<META_APP_ID>`)
 * **Observed Symptoms:**
-  1. In Section 1 (*Unified login*), the `Register a new redirect URL` field remained visible and blank even after saving `https://instaauto-sandy.vercel.app/api/auth/meta/callback`, causing uncertainty about whether the URL persisted.
-  2. In **App settings → Basic**, `App domains` (`instaauto-sandy.vercel.app`), `Privacy policy URL`, `User data deletion URL`, and `Contact email` were all populated, but **Category** remained empty—blocking Meta's Publish flow.
+  1. In Section 1 (*Unified login*), the `Register a new redirect URL` field remained visible and blank even after saving `https://<your-app>.vercel.app/api/auth/meta/callback`, causing uncertainty about whether the URL persisted.
+  2. In **App settings → Basic**, `App domains` (`<your-app>.vercel.app`), `Privacy policy URL`, `User data deletion URL`, and `Contact email` were all populated, but **Category** remained empty—blocking Meta's Publish flow.
 * **Root Cause:** Meta intentionally keeps the secondary redirect input visible below the saved dropdown (`Redirect URL saved.`); Meta enforces a mandatory app **Category** before transitioning an app from `Unpublished` to `Published (Live)`.
-* **Exact Resolution:** Verified the green `Redirect URL saved.` confirmation without re-submitting; selected a Category (*Business and Pages* / *Messaging*) on **Basic**, clicked **Save changes**, and published **Vakratunda Automation** to **Live**. Confirmed `0` Required actions and inspected the single Alert Inbox notice (`App Mode Change` on December 13, 2026).
+* **Exact Resolution:** Verified the green `Redirect URL saved.` confirmation without re-submitting; selected a Category (*Business and Pages* / *Messaging*) on **Basic**, clicked **Save changes**, and published **<Meta app name>** to **Live**. Confirmed `0` Required actions and inspected the single Alert Inbox notice (`App Mode Change` on December 13, 2026).
 * **Permanent Engineering Guardrail:** Maintain a 5-field Meta Basic Settings checklist (`App domains`, `Privacy policy URL`, `User data deletion URL`, `Contact email`, `Category`) for every future agency client app.
 
 ---
@@ -214,7 +214,7 @@ During the Phase 1 build, hardening, and go-live of MetaAuto, **10 distinct engi
 ### INC-09 — Supabase Vault Duplicate Secret Key (`ERROR: 23505`)
 
 * **Severity:** `MEDIUM` | **Stage:** Autonomous 5-Minute Cron Setup
-* **Affected System:** Supabase SQL Editor / `vault.secrets` (`wqsktcdkkpkbkkvmxifk`)
+* **Affected System:** Supabase SQL Editor / `vault.secrets` (`<SUPABASE_PROJECT_REF>`)
 * **Observed Error Output:**
   ```text
   Failed to run sql query: ERROR:  23505: duplicate key value violates unique constraint "secrets_name_idx"

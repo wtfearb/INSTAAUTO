@@ -3,7 +3,7 @@
 **Official Meta Graph API `v26.0` Instagram Comment-to-DM & DM Automation Platform**  
 *Self-hosted on Next.js 15 (Vercel Hobby) + Supabase PostgreSQL 16 (`pg_cron` + `pg_net` + Vault)*
 
-> **Agent & Developer Handoff Notice:** Phase 1 is **live and production-verified** on `@vakratunda_.mahakaya`. Before modifying any code, database migration, or deployment config, read the **Non-Negotiable Engineering Invariants** section below and review [`docs/phase1-lifecycle/`](./docs/phase1-lifecycle/) so you do not regress previously resolved production incidents (`INC-01`–`INC-10`).
+> **Agent & Developer Handoff Notice:** Phase 1 is **live and production-verified** on `@<your_account>`. Before modifying any code, database migration, or deployment config, read the **Non-Negotiable Engineering Invariants** section below and review [`docs/phase1-lifecycle/`](./docs/phase1-lifecycle/) so you do not regress previously resolved production incidents (`INC-01`–`INC-10`).
 
 ---
 
@@ -12,13 +12,13 @@
 | Property | Live Production Value |
 | :--- | :--- |
 | **Lifecycle Stage** | **Phase 1 Complete & Live** → Ready for **Phase 2** (Customizable Production Site, Multi-Step DM FSM & WhatsApp Cloud API Handoff) |
-| **Production URL** | `https://instaauto-sandy.vercel.app` (Vercel Hobby) |
+| **Production URL** | `https://<your-app>.vercel.app` (Vercel Hobby) |
 | **Verified Release Commit** | `375bbb0` (Hardened from initial repo `nabhilabs/METAAUTO`) |
-| **Database & Scheduler** | Supabase Free · Project Ref `wqsktcdkkpkbkkvmxifk` · PostgreSQL 16 (IPv4 Transaction Pooler `:6543`) |
-| **Connected Instagram Account** | `@vakratunda_.mahakaya` (`ig_account_id: 17841435855127115`) |
-| **Meta Developer App** | `Vakratunda Automation` (`META_APP_ID: 1505900924942089`) — **Status: `Published` (Live since Dec 13, 2026)** |
-| **Unified Login Config** | `Instagram API (Unified login)` (`META_CONFIG_ID: 1710933550386209`) |
-| **Business Portfolio** | `Telugu Bhakti • Daily Devotion` (`business_id: 1328854533639303`) |
+| **Database & Scheduler** | Supabase Free · Project Ref `<SUPABASE_PROJECT_REF>` · PostgreSQL 16 (IPv4 Transaction Pooler `:6543`) |
+| **Connected Instagram Account** | `@<your_account>` (`ig_account_id: <IG_ACCOUNT_ID>`) |
+| **Meta Developer App** | `<Meta app name>` (`META_APP_ID: <META_APP_ID>`) — **Status: `Published` (Live since Dec 13, 2026)** |
+| **Unified Login Config** | `Instagram API (Unified login)` (`META_CONFIG_ID: <META_CONFIG_ID>`) |
+| **Business Portfolio** | `<Business portfolio>` (`business_id: <BUSINESS_ID>`) |
 | **Direct Meta API & Infra Cost** | ₹0 / month (Standard Access on owned Professional account + Vercel Hobby + Supabase Free) |
 | **Verified Baseline Telemetry** | **6 / 6 `SENT`** outbound jobs (Attempt `1`, 0 errors) · **5 Webhook Events** · `0` Required Actions · `0%` Rate Limit · Autonomous 5-min cron returning **`HTTP 200 OK`** |
 
@@ -123,7 +123,7 @@ Every rule below corresponds to a real production defect or platform constraint 
 | :--- | :--- | :--- |
 | [`01_architecture_policy_api.md`](./docs/phase1-lifecycle/01_architecture_policy_api.md) | `DOC-P1-01` | Meta Graph API `v26.0` Unified Login model, official limits (`750/hr` Private Reply, `12/min` cap, 24h DM rule), viral queue math, Standard Access catch & ADRs |
 | [`02_codebase_audit_and_hardening.md`](./docs/phase1-lifecycle/02_codebase_audit_and_hardening.md) | `DOC-P1-02` | Full 8-gate pre-deploy red-team audit (`nabhilabs/METAAUTO` → `commit 375bbb0`), exact line diffs, middleware security matrix & PR regression checklist |
-| [`03_infrastructure_env_database.md`](./docs/phase1-lifecycle/03_infrastructure_env_database.md) | `DOC-P1-03` | Vercel Hobby + Supabase IPv4 Pooler (`:6543`), env registry, 5-table schema, RLS lockup SQL, `@vakratunda_.mahakaya` handle sync & dry-run gate |
+| [`03_infrastructure_env_database.md`](./docs/phase1-lifecycle/03_infrastructure_env_database.md) | `DOC-P1-03` | Vercel Hobby + Supabase IPv4 Pooler (`:6543`), env registry, 5-table schema, RLS lockup SQL, `@<your_account>` handle sync & dry-run gate |
 | [`04_meta_app_wiring_and_live_publish.md`](./docs/phase1-lifecycle/04_meta_app_wiring_and_live_publish.md) | `DOC-P1-04` | Meta Developer App wiring, Unified Login redirect, webhook handshake, mobile toggle, `subscribed_apps`, `6/6 SENT` telemetry & Live Publish verification |
 | [`05_autonomous_cron_and_queue_safety_net.md`](./docs/phase1-lifecycle/05_autonomous_cron_and_queue_safety_net.md) | `DOC-P1-05` | PowerShell verification, Supabase Vault + `pg_cron` + `pg_net` SQL, `200 OK` telemetry, idempotent secret rotation & `cron-job.org` fallback |
 | [`06_error_and_incident_postmortem.md`](./docs/phase1-lifecycle/06_error_and_incident_postmortem.md) | `DOC-P1-06` | All 10 incidents (`INC-01`–`INC-10`) in Symptom → Root Cause → Exact Fix → Guardrail format |
@@ -138,9 +138,9 @@ All secrets are stored exclusively in Vercel Production Environment Variables an
 | Variable | Required | Purpose & Constraints |
 | :--- | :---: | :--- |
 | `DATABASE_URL` | Yes | Supabase **Pooler** URI (`aws-0-<region>.pooler.supabase.com:6543/postgres`) |
-| `PUBLIC_BASE_URL` | Yes | `https://instaauto-sandy.vercel.app` (**no trailing slash**) |
-| `META_APP_ID` | Yes | `1505900924942089` |
-| `META_CONFIG_ID` | Yes | `1710933550386209` (Unified Login Configuration ID) |
+| `PUBLIC_BASE_URL` | Yes | `https://<your-app>.vercel.app` (**no trailing slash**) |
+| `META_APP_ID` | Yes | `<META_APP_ID>` |
+| `META_CONFIG_ID` | Yes | `<META_CONFIG_ID>` (Unified Login Configuration ID) |
 | `META_APP_SECRET` | Yes | Server-side OAuth exchange + `X-Hub-Signature-256` HMAC verification |
 | `META_ACCESS_TOKEN` | Yes | Server-side Graph API `v26.0` Bearer token |
 | `WEBHOOK_VERIFY_TOKEN` | Yes | Must match Meta Section 3 (*Configure webhooks*) verify token |
@@ -170,16 +170,16 @@ Get-Content .env.local | ForEach-Object {
 
 # Verify Meta account webhook subscription
 Invoke-RestMethod -Method Get `
-  -Uri "[https://graph.facebook.com/v26.0/17841435855127115/subscribed_apps](https://graph.facebook.com/v26.0/17841435855127115/subscribed_apps)" `
+  -Uri "[https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/subscribed_apps](https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/subscribed_apps)" `
   -Headers @{ Authorization = "Bearer $env:META_ACCESS_TOKEN" } | ConvertTo-Json -Depth 5
 
 # Verify live cron endpoints on Vercel
 Invoke-RestMethod -Method Get `
-  -Uri "[https://instaauto-sandy.vercel.app/api/cron/poll-comments](https://instaauto-sandy.vercel.app/api/cron/poll-comments)" `
+  -Uri "[https://<your-app>.vercel.app/api/cron/poll-comments](https://<your-app>.vercel.app/api/cron/poll-comments)" `
   -Headers @{ Authorization = "Bearer $env:CRON_SECRET" } | ConvertTo-Json -Depth 5
 
 Invoke-RestMethod -Method Post `
-  -Uri "[https://instaauto-sandy.vercel.app/api/worker/drain](https://instaauto-sandy.vercel.app/api/worker/drain)" `
+  -Uri "[https://<your-app>.vercel.app/api/worker/drain](https://<your-app>.vercel.app/api/worker/drain)" `
   -Headers @{ Authorization = "Bearer $env:CRON_SECRET" } | ConvertTo-Json -Depth 5
 ```
 
@@ -208,7 +208,7 @@ LIMIT 6;
 Confirm with the project owner whether these 3 remaining Phase 1 hygiene items are complete before starting Phase 2 branches:
 - [ ] `wtfearb/INSTAAUTO` switched from **Public** → **Private** on GitHub.
 - [ ] `META_ACCESS_TOKEN` rotated (closing `INC-07` from initial PowerShell exposure) via Unified Login or Meta Section 2 + Vercel Env Var update.
-- [ ] Unused pending tester invites (`pavankumarkunukuntla_`, `pavankumarkunukuntla`) removed from Meta App Roles.
+- [ ] Unused pending tester invites (`<test_account_1>`, `<test_account_2>`) removed from Meta App Roles.
 
 ### Active Next Milestone: Phase 2 — Production-Level Customizable Platform & Funnel
 Build directly on top of the hardened Phase 1 queue and ingestion core (detailed specifications in [`docs/phase1-lifecycle/07_production_readiness_phase2_bridge.md`](./docs/phase1-lifecycle/07_production_readiness_phase2_bridge.md)):

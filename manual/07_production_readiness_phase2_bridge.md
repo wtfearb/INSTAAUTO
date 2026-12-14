@@ -5,10 +5,10 @@
 | **Document ID** | `DOC-P1-07` |
 | **Project** | MetaAuto — Instagram Comment-to-DM & DM Automation Engine |
 | **Lifecycle Transition** | Phase 1 Complete (Single-Account Live) → Phase 2 (Production Customizable Platform & Funnel) → Phase 3 (Agency / SaaS) |
-| **Current Production Deployment** | `https://instaauto-sandy.vercel.app` (Vercel Hobby · `commit 375bbb0`) |
-| **Current Database & Scheduler** | Supabase Free (`wqsktcdkkpkbkkvmxifk`) · `pg_cron` + `pg_net` (`HTTP 200 OK`) |
-| **Live Connected Account** | `@vakratunda_.mahakaya` (`IG_ACCOUNT_ID: 17841435855127115`) |
-| **Live Meta App** | Vakratunda Automation (`App ID: 1505900924942089` · Status: `Published`) |
+| **Current Production Deployment** | `https://<your-app>.vercel.app` (Vercel Hobby · `commit 375bbb0`) |
+| **Current Database & Scheduler** | Supabase Free (`<SUPABASE_PROJECT_REF>`) · `pg_cron` + `pg_net` (`HTTP 200 OK`) |
+| **Live Connected Account** | `@<your_account>` (`IG_ACCOUNT_ID: <IG_ACCOUNT_ID>`) |
+| **Live Meta App** | <Meta app name> (`App ID: <META_APP_ID>` · Status: `Published`) |
 | **Phase 1 Verified Baseline** | **6 / 6 `SENT`** outbound jobs (Attempt `1`, 0 errors) · **5 Webhook Events** · `0%` Rate Limit · `0` Required Actions |
 
 ---
@@ -25,29 +25,29 @@ Before branching into Phase 2 development, execute these four short lockup actio
 
 - [ ] **2. Rotate `META_ACCESS_TOKEN` (Closes `INC-07`)**
   * **Why:** The initial `EAA...` access token was pasted inline into PowerShell during the DNS incident (`INC-07`).
-  * **Preferred Method (Unified Login):** Click **Connect Instagram (Unified Login)** on `https://instaauto-sandy.vercel.app/` to issue a fresh OAuth token encrypted directly into `public.tenants` via `TOKEN_ENCRYPTION_KEY`.
-  * **Fallback Method (Meta Dashboard):** Generate a new token under **Vakratunda Automation → Use cases → Customize → API setup with Unified login → Section 2**, update `META_ACCESS_TOKEN` in **Vercel Production Environment Variables** + local `.env.local`, redeploy Vercel, and re-verify:
+  * **Preferred Method (Unified Login):** Click **Connect Instagram (Unified Login)** on `https://<your-app>.vercel.app/` to issue a fresh OAuth token encrypted directly into `public.tenants` via `TOKEN_ENCRYPTION_KEY`.
+  * **Fallback Method (Meta Dashboard):** Generate a new token under **<Meta app name> → Use cases → Customize → API setup with Unified login → Section 2**, update `META_ACCESS_TOKEN` in **Vercel Production Environment Variables** + local `.env.local`, redeploy Vercel, and re-verify:
     ```powershell
-    cd C:\Users\mahip\OneDrive\Desktop\METAAUTO
+    cd <project folder>
     Get-Content .env.local | ForEach-Object {
       if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$') {
         [Environment]::SetEnvironmentVariable($matches[1], $matches[2].Trim('"').Trim("'"), 'Process')
       }
     }
     Invoke-RestMethod -Method Get `
-      -Uri "[https://graph.facebook.com/v26.0/17841435855127115/subscribed_apps](https://graph.facebook.com/v26.0/17841435855127115/subscribed_apps)" `
+      -Uri "[https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/subscribed_apps](https://graph.facebook.com/v26.0/<IG_ACCOUNT_ID>/subscribed_apps)" `
       -Headers @{ Authorization = "Bearer $env:META_ACCESS_TOKEN" } | ConvertTo-Json -Depth 5
     ```
-  * **Verification:** Returns `subscribed_fields: ["comments", "messages"]` for `app_id: "1505900924942089"`, and a fresh comment test delivers `SENT`.
+  * **Verification:** Returns `subscribed_fields: ["comments", "messages"]` for `app_id: "<META_APP_ID>"`, and a fresh comment test delivers `SENT`.
 
 - [ ] **3. Clean Unused Pending App Role Invites**
-  * **Path:** Meta for Developers → **Vakratunda Automation → App roles → Roles**.
-  * **Action:** Remove unused pending tester invites (`pavankumarkunukuntla_`, `pavankumarkunukuntla`) now that the app is **Published (Live)** and serving public followers.
+  * **Path:** Meta for Developers → **<Meta app name> → App roles → Roles**.
+  * **Action:** Remove unused pending tester invites (`<test_account_1>`, `<test_account_2>`) now that the app is **Published (Live)** and serving public followers.
 
 - [ ] **4. Back Up Core Cryptographic Secrets**
   * Store an encrypted offline backup (password manager) of:
     * `TOKEN_ENCRYPTION_KEY` (losing this renders encrypted OAuth tokens in `public.tenants` undecryptable)
-    * `CRON_SECRET` (64-char hex, fingerprint `930c...a82f`, mirrored in Supabase Vault `metaauto_cron_secret`)
+    * `CRON_SECRET` (64-char hex, fingerprint `<redacted>`, mirrored in Supabase Vault `metaauto_cron_secret`)
     * `WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, and `ADMIN_PASSWORD`
 
 ### 1.2 Weekly Phase 1 Health Check Query (30 Seconds)

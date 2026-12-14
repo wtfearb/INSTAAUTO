@@ -1,39 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
-import { encryptToken } from "@/lib/crypto";
+import { pinnedIgAccountId, publicBaseUrl } from "@/lib/config";
+import { encryptToken, verifyOAuthState } from "@/lib/crypto";
 import { exchangeUnifiedLoginCode } from "@/lib/meta-api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function back(baseUrl: string, qs: string) {
+  const res = NextResponse.redirect(`${baseUrl}/admin?${qs}`);
+  res.cookies.set("ia_oauth_nonce", "", { path: "/api/auth/meta", maxAge: 0 });
+  return res;
+}
+
 export async function GET(req: NextRequest) {
-  const baseUrl = (
-    process.env.PUBLIC_BASE_URL || req.nextUrl.origin
-  ).replace(/\/$/, "");
+  const baseUrl = publicBaseUrl(req.nextUrl.origin);
+  const sp = req.nextUrl.searchParams;
 
-  const errorParam = req.nextUrl.searchParams.get("error");
-  const errorDesc = req.nextUrl.searchParams.get("error_description");
-  if (errorParam) {
-    const msg = encodeURIComponent(errorDesc || errorParam);
-    return NextResponse.redirect(`${baseUrl}/?auth_error=${msg}`);
+  // Bug fix: the callback used to accept any code from anyone and save that account as ACTIVE.
+  if (!verifyOAuthState(sp.get("state"), req.cookies.get("ia_oauth_nonce")?.value ?? null)) {
+    return back(baseUrl, `auth_error=${encodeURIComponent("Login link expired or not started from the admin. Try Connect again.")}`);
   }
-
-  const code = req.nextUrl.searchParams.get("code");
+  const errorParam = sp.get("error");
+  if (errorParam) {
+    return back(baseUrl, `auth_error=${encodeURIComponent(sp.get("error_description") || errorParam)}`);
+  }
+  const code = sp.get("code");
   if (!code) {
-    return NextResponse.redirect(
-      `${baseUrl}/?auth_error=${encodeURIComponent("Missing OAuth code")}`
-    );
+    return back(baseUrl, `auth_error=${encodeURIComponent("Missing OAuth code")}`);
   }
 
   try {
-    const redirectUri = `${baseUrl}/api/auth/meta/callback`;
-    const result = await exchangeUnifiedLoginCode(code, redirectUri);
-    const accessTokenEnc = encryptToken(result.accessToken);
-
+    const result = await exchangeUnifiedLoginCode(code, `${baseUrl}/api/auth/meta/callback`);
+    const pinned = pinnedIgAccountId();
+    if (pinned && result.igAccountId !== pinned) {
+      return back(
+        baseUrl,
+        `auth_error=${encodeURIComponent(`@${result.igUsername} is not the account this site is set up for`)}`
+      );
+    }
     const expiresAt = result.expiresInSeconds
       ? new Date(Date.now() + result.expiresInSeconds * 1000).toISOString()
       : null;
-
     await query(
       `INSERT INTO tenants (ig_account_id, ig_username, access_token_enc, token_status, token_expires_at, rate_limit_per_min)
        VALUES ($1, $2, $3, 'ACTIVE', $4, 12)
@@ -43,16 +51,10 @@ export async function GET(req: NextRequest) {
          token_status = 'ACTIVE',
          token_expires_at = EXCLUDED.token_expires_at,
          updated_at = NOW()`,
-      [result.igAccountId, result.igUsername, accessTokenEnc, expiresAt]
+      [result.igAccountId, result.igUsername, encryptToken(result.accessToken), expiresAt]
     );
-
-    return NextResponse.redirect(
-      `${baseUrl}/?connected=1&ig_username=${encodeURIComponent(result.igUsername)}`
-    );
+    return back(baseUrl, `connected=1&ig_username=${encodeURIComponent(result.igUsername)}`);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "OAuth exchange failed";
-    return NextResponse.redirect(
-      `${baseUrl}/?auth_error=${encodeURIComponent(message)}`
-    );
+    return back(baseUrl, `auth_error=${encodeURIComponent(err instanceof Error ? err.message : "OAuth exchange failed")}`);
   }
 }

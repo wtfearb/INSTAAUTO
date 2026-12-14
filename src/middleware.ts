@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const BYPASS_PREFIXES = [
-  "/api/webhooks/",
-  "/api/auth/",
-  "/api/worker/",
-  "/api/cron/",
-  "/privacy",
-  "/data-deletion",
-  "/_next/",
-];
-
+/**
+ * Admin pages and APIs need the admin password (HTTP Basic Auth). Everything else is public:
+ * the storefront (/, /p, /l, /checkout, /order), webhooks (signed), cron and worker
+ * (CRON_SECRET), the Meta login callback (signed state) and the privacy pages.
+ */
 const PROTECTED_PREFIXES = [
+  "/admin",
+  "/api/admin",
   "/api/dashboard",
   "/api/rules",
   "/api/jobs",
+  "/api/auth/meta/start",
 ];
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -27,26 +25,12 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function isProtectedPath(pathname: string): boolean {
-  if (pathname === "/favicon.ico") {
-    return false;
-  }
-  for (const prefix of BYPASS_PREFIXES) {
-    if (pathname === prefix || pathname.startsWith(prefix)) {
-      return false;
-    }
-  }
-  if (pathname === "/") {
-    return true;
-  }
-  return PROTECTED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-
   if (!isProtectedPath(pathname)) {
     return NextResponse.next();
   }
@@ -54,18 +38,15 @@ export function middleware(req: NextRequest) {
   const adminPassword = process.env.ADMIN_PASSWORD;
   if (!adminPassword) {
     if (process.env.NODE_ENV === "production") {
-      return new NextResponse("ADMIN_PASSWORD is not configured", {
-        status: 503,
-      });
+      return new NextResponse("ADMIN_PASSWORD is not configured", { status: 503 });
     }
     return NextResponse.next();
   }
 
   const authHeader = req.headers.get("authorization");
   if (authHeader && authHeader.startsWith("Basic ")) {
-    const base64 = authHeader.slice("Basic ".length).trim();
     try {
-      const decoded = atob(base64);
+      const decoded = atob(authHeader.slice("Basic ".length).trim());
       const colonIdx = decoded.indexOf(":");
       const password = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : "";
       if (constantTimeEqual(password, adminPassword)) {
@@ -78,24 +59,18 @@ export function middleware(req: NextRequest) {
 
   return new NextResponse("Unauthorized", {
     status: 401,
-    headers: {
-      "WWW-Authenticate": 'Basic realm="MetaAuto Admin"',
-    },
+    headers: { "WWW-Authenticate": 'Basic realm="INSTAAUTO Admin"' },
   });
 }
 
 export const config = {
   matcher: [
-    "/",
+    "/admin",
+    "/admin/:path*",
+    "/api/admin/:path*",
     "/api/dashboard/:path*",
     "/api/rules/:path*",
     "/api/jobs/:path*",
-    "/api/webhooks/:path*",
-    "/api/auth/:path*",
-    "/api/worker/:path*",
-    "/api/cron/:path*",
-    "/privacy",
-    "/data-deletion",
+    "/api/auth/meta/start",
   ],
 };
-

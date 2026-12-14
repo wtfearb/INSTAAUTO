@@ -5,9 +5,9 @@
 | **Document ID** | `DOC-P1-05` |
 | **Project** | MetaAuto — Instagram Comment-to-DM & DM Automation Engine |
 | **Lifecycle Phase** | Phase 1 (Autonomous Scheduling, Secret Vaulting & Queue Resilience) |
-| **Scheduler Engine** | Supabase `pg_cron` + `pg_net` (Project Ref: `wqsktcdkkpkbkkvmxifk`) |
+| **Scheduler Engine** | Supabase `pg_cron` + `pg_net` (Project Ref: `<SUPABASE_PROJECT_REF>`) |
 | **Secret Store** | Supabase Vault (`metaauto_cron_secret` — 64-char hex, encrypted at rest) |
-| **Target Endpoints** | `GET https://instaauto-sandy.vercel.app/api/cron/poll-comments` <br> `POST https://instaauto-sandy.vercel.app/api/worker/drain` |
+| **Target Endpoints** | `GET https://<your-app>.vercel.app/api/cron/poll-comments` <br> `POST https://<your-app>.vercel.app/api/worker/drain` |
 | **Schedule Cadence** | `*/5 * * * *` (Every 5 minutes, 24/7) |
 | **HTTP Timeout Budget** | `15000 ms` (`pg_net`) → `60000 ms` (`maxDuration = 60` on Vercel Hobby) |
 | **Verified Go-Live Tick** | `2026-12-13 15:25:00.142189+00` (8:55 PM IST) — `HTTP 200 OK` on both jobs |
@@ -21,12 +21,12 @@ Phase 1 cannot rely solely on real-time Meta webhooks or Next.js `after()` trigg
 
 ### 1.1 Bypassing the Vercel Hobby Cron Constraint
 * **Constraint:** Vercel Hobby rejects deployments whose `vercel.json` contains any cron schedule running more frequently than once per day (e.g., `*/5 * * * *`).
-* **Solution:** `vercel.json` remains pinned to `{"crons": []}`. Scheduling lives directly inside the existing Supabase PostgreSQL 16 project (`wqsktcdkkpkbkkvmxifk`) using `pg_cron` + `pg_net`, eliminating external paid schedulers or Vercel Pro ($20/month) upgrades.
+* **Solution:** `vercel.json` remains pinned to `{"crons": []}`. Scheduling lives directly inside the existing Supabase PostgreSQL 16 project (`<SUPABASE_PROJECT_REF>`) using `pg_cron` + `pg_net`, eliminating external paid schedulers or Vercel Pro ($20/month) upgrades.
 
 ### 1.2 Mitigating Standard Access Public Webhook Drops (`metaauto-poll-comments`)
-* **Constraint:** Even after switching `Vakratunda Automation` (`1505900924942089`) to **Published (Live)** mode, Standard Access apps without full SaaS App Review can occasionally miss real-time `comments` webhook pushes from regular public (non-tester) followers.
+* **Constraint:** Even after switching `<Meta app name>` (`<META_APP_ID>`) to **Published (Live)** mode, Standard Access apps without full SaaS App Review can occasionally miss real-time `comments` webhook pushes from regular public (non-tester) followers.
 * **Solution:** `GET /api/cron/poll-comments` runs every 5 minutes, polling active tenants (`tenantsPolled: 1`) via Graph API `v26.0` (`GET /<IG_ID>/media` + `GET /<MEDIA_ID>/comments`).
-* **Zero Duplicate Risk:** Polled comments enter the exact same `src/lib/ingestion.ts` pipeline as real-time webhooks—enforcing `webhook_events` deduplication (`comment_id`) and the dual-key self-loop guard (`ig_account_id` + case-insensitive `ig_username = 'vakratunda_.mahakaya'`).
+* **Zero Duplicate Risk:** Polled comments enter the exact same `src/lib/ingestion.ts` pipeline as real-time webhooks—enforcing `webhook_events` deduplication (`comment_id`) and the dual-key self-loop guard (`ig_account_id` + case-insensitive `ig_username = '<your_account>'`).
 * **Low-Latency Drain:** Per commit `375bbb0` (`src/app/api/cron/poll-comments/route.ts:93-101`), whenever `summary.enqueued > 0`, the polling route immediately schedules `after(async () => { await drainOutboundJobs(); })` so newly discovered comments do not wait for the next drain tick.
 
 ### 1.3 Stale-Lock Reclamation & Rate-Limit Backoff Recovery (`metaauto-worker-drain`)
@@ -43,7 +43,7 @@ Phase 1 cannot rely solely on real-time Meta webhooks or Next.js `after()` trigg
 
 ```text
 +------------------------------------------------------------------------------+
-|              SUPABASE POSTGRESQL 16 (wqsktcdkkpkbkkvmxifk)                   |
+|              SUPABASE POSTGRESQL 16 (<SUPABASE_PROJECT_REF>)                   |
 |                                                                              |
 |  [vault.decrypted_secrets]  --->  'metaauto_cron_secret' (64-char hex)       |
 |            │                                                                 |
@@ -73,10 +73,10 @@ Phase 1 cannot rely solely on real-time Meta webhooks or Next.js `after()` trigg
 ## 3. Step-by-Step Provisioning & Verification Log
 
 ### 3.1 Step 1 — Pre-Schedule PowerShell Endpoint Verification
-Before configuring Supabase, both live production endpoints on Vercel were verified directly from `C:\Users\mahip\OneDrive\Desktop\METAAUTO` using process-scoped `.env.local` loading to confirm `CRON_SECRET` parity and zero `401` / `500` errors:
+Before configuring Supabase, both live production endpoints on Vercel were verified directly from `<project folder>` using process-scoped `.env.local` loading to confirm `CRON_SECRET` parity and zero `401` / `500` errors:
 
 ```powershell
-cd C:\Users\mahip\OneDrive\Desktop\METAAUTO
+cd <project folder>
 Get-Content .env.local | ForEach-Object {
   if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$') {
     [Environment]::SetEnvironmentVariable(
@@ -89,12 +89,12 @@ Get-Content .env.local | ForEach-Object {
 
 # 1. Verify comment polling endpoint
 Invoke-RestMethod -Method Get `
-  -Uri "https://instaauto-sandy.vercel.app/api/cron/poll-comments" `
+  -Uri "https://<your-app>.vercel.app/api/cron/poll-comments" `
   -Headers @{ Authorization = "Bearer $env:CRON_SECRET" } | ConvertTo-Json -Depth 5
 
 # 2. Verify worker queue drain endpoint
 Invoke-RestMethod -Method Post `
-  -Uri "https://instaauto-sandy.vercel.app/api/worker/drain" `
+  -Uri "https://<your-app>.vercel.app/api/worker/drain" `
   -Headers @{ Authorization = "Bearer $env:CRON_SECRET" } | ConvertTo-Json -Depth 5
 ```
 
@@ -128,12 +128,12 @@ Invoke-RestMethod -Method Post `
 }
 ```
 
-* **Pass Interpretation:** Both routes authenticated cleanly (`CRON_SECRET` matched Vercel Production), queried Supabase over the Transaction Pooler without error, and polled `@vakratunda_.mahakaya` (`tenantsPolled: 1`, `errors: []`).
+* **Pass Interpretation:** Both routes authenticated cleanly (`CRON_SECRET` matched Vercel Production), queried Supabase over the Transaction Pooler without error, and polled `@<your_account>` (`tenantsPolled: 1`, `errors: []`).
 
 ---
 
 ### 3.2 Step 2 — Extension Activation, Vault Secret & Cron Scheduling SQL
-Executed inside the Supabase **SQL Editor** (`wqsktcdkkpkbkkvmxifk`).
+Executed inside the Supabase **SQL Editor** (`<SUPABASE_PROJECT_REF>`).
 
 > **Why `timeout_milliseconds := 15000` Is Critical:** `pg_net` defaults to a 5,000 ms timeout. Cold-starting a Next.js 15 route on Vercel Hobby plus connecting to Supabase Pooler and querying Meta Graph API can occasionally exceed 5 seconds. Setting `15000 ms` prevents false client-side timeouts in `net._http_response`.
 
@@ -157,7 +157,7 @@ SELECT cron.schedule(
   '*/5 * * * *',
   $$
   SELECT net.http_get(
-    url := 'https://instaauto-sandy.vercel.app/api/cron/poll-comments',
+    url := 'https://<your-app>.vercel.app/api/cron/poll-comments',
     headers := jsonb_build_object(
       'Authorization', 'Bearer ' || (
         SELECT decrypted_secret
@@ -177,7 +177,7 @@ SELECT cron.schedule(
   '*/5 * * * *',
   $$
   SELECT net.http_post(
-    url := 'https://instaauto-sandy.vercel.app/api/worker/drain',
+    url := 'https://<your-app>.vercel.app/api/worker/drain',
     headers := jsonb_build_object(
       'Authorization', 'Bearer ' || (
         SELECT decrypted_secret
@@ -335,7 +335,7 @@ If external email/webhook failure alerts are desired alongside or instead of Sup
 | Parameter | Job 1 — Comment Poller | Job 2 — Worker Queue Drain |
 | :--- | :--- | :--- |
 | **Title** | `MetaAuto Poll Comments` | `MetaAuto Worker Drain` |
-| **URL** | `https://instaauto-sandy.vercel.app/api/cron/poll-comments` | `https://instaauto-sandy.vercel.app/api/worker/drain` |
+| **URL** | `https://<your-app>.vercel.app/api/cron/poll-comments` | `https://<your-app>.vercel.app/api/worker/drain` |
 | **HTTP Method** | `GET` | `POST` |
 | **Schedule** | Every 5 minutes (`*/5 * * * *`) | Every 5 minutes (`*/5 * * * *`) |
 | **Header 1** | `Authorization: Bearer <CRON_SECRET>` | `Authorization: Bearer <CRON_SECRET>` |
@@ -352,7 +352,7 @@ If external email/webhook failure alerts are desired alongside or instead of Sup
 | PowerShell `poll-comments` Test | `HTTP 200 OK`, `ok: true`, `tenantsPolled: 1`, `errors: []` | **PASS** |
 | PowerShell `worker/drain` Test | `HTTP 200 OK`, `ok: true`, zero errors | **PASS** |
 | Extensions Activated | `pg_cron` and `pg_net` enabled in Supabase | **PASS** |
-| Vault Secret Stored & Verified | `is_still_placeholder: false`, length `64`, `930c...a82f` | **PASS** |
+| Vault Secret Stored & Verified | `is_still_placeholder: false`, length `64`, `<redacted>` | **PASS** |
 | Both 5-Min Cron Jobs Active | `metaauto-poll-comments` & `metaauto-worker-drain` scheduled | **PASS** |
 | Autonomous Production Tick | `net._http_response` `id: 3` & `id: 4` return `status_code = 200` at `15:25:00+00` | **PASS** |
 | Live Public Follower Test | Regular public account receives DM & public reply (`6/6 SENT`) | **PASS** |

@@ -160,7 +160,7 @@ Before provisioning production Vercel and Supabase resources or wiring live Meta
     return { status: "ignored_self", jobsCreated: 0 };
   }
   ```
-* **Operational Dependency Created:** Required `tenants.ig_username` in Supabase to match the real handle (`vakratunda_.mahakaya`) instead of `@default_ig_account`—explicitly synchronized in Module 03 (`INC-05`).
+* **Operational Dependency Created:** Required `tenants.ig_username` in Supabase to match the real handle (`<your_account>`) instead of `@default_ig_account`—explicitly synchronized in Module 03 (`INC-05`).
 
 ---
 

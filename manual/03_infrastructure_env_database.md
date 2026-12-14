@@ -5,10 +5,10 @@
 | **Document ID** | `DOC-P1-03` |
 | **Project** | MetaAuto — Instagram Comment-to-DM & DM Automation Engine |
 | **Lifecycle Phase** | Phase 1 (Cloud Provisioning, Secrets & Database Hardening) |
-| **Hosting Platform** | Vercel Hobby (`https://instaauto-sandy.vercel.app`) |
-| **Database Platform** | Supabase Free (`wqsktcdkkpkbkkvmxifk` · PostgreSQL 16) |
+| **Hosting Platform** | Vercel Hobby (`https://<your-app>.vercel.app`) |
+| **Database Platform** | Supabase Free (`<SUPABASE_PROJECT_REF>` · PostgreSQL 16) |
 | **Source Repository** | `https://github.com/wtfearb/INSTAAUTO` (Deployed from `commit 375bbb0`) |
-| **Local Operator Workspace** | `C:\Users\mahip\OneDrive\Desktop\METAAUTO` (Windows · PowerShell · Node.js) |
+| **Local Operator Workspace** | `<project folder>` (Windows · PowerShell · Node.js) |
 | **Total Monthly Infra Cost** | ₹0 (Vercel Hobby + Supabase Free) |
 
 ---
@@ -18,7 +18,7 @@
 Phase 1 was provisioned strictly on zero-cost tiers (**Vercel Hobby** + **Supabase Free**). Designing explicitly around free-tier platform constraints prevented silent production outages.
 
 ### 1.1 Vercel Hobby Runtime Configuration
-* **Production Base URL:** `https://instaauto-sandy.vercel.app`
+* **Production Base URL:** `https://<your-app>.vercel.app`
 * **Cron Build Constraint (`vercel.json`):** Explicitly pinned to:
   ```json
   {
@@ -33,7 +33,7 @@ Phase 1 was provisioned strictly on zero-cost tiers (**Vercel Hobby** + **Supaba
 * **Build Pipeline:** Connected directly to `wtfearb/INSTAAUTO` (`main` branch, commit `375bbb0`).
 
 ### 1.2 Supabase Pooler Architecture (IPv4 vs. IPv6 Serverless Compatibility)
-* **Why Direct `:5432` Fails on Vercel:** Supabase's direct database hostname (`db.wqsktcdkkpkbkkvmxifk.supabase.co:5432`) resolves over IPv6 only. Standard Vercel serverless runtimes connect over IPv4 and fail with network/DNS timeouts if pointed at the direct host.
+* **Why Direct `:5432` Fails on Vercel:** Supabase's direct database hostname (`db.<SUPABASE_PROJECT_REF>.supabase.co:5432`) resolves over IPv6 only. Standard Vercel serverless runtimes connect over IPv4 and fail with network/DNS timeouts if pointed at the direct host.
 * **Production Pooler Selection:** `DATABASE_URL` was provisioned with Supabase's **Transaction Pooler (port `6543`)** / Session Pooler endpoint (`aws-0-<region>.pooler.supabase.com`), providing IPv4 compatibility and multiplexed client pooling.
 * **Client Pool Configuration (`src/db/client.ts`):**
   * Unconditional singleton caching across warm serverless invocations (`globalThis.__pgPool = pool;`).
@@ -50,22 +50,22 @@ All sensitive credentials live exclusively in **Vercel Project Environment Varia
 
 | Variable | Scope | Exact Value / Format | Production Rule & Verification Gate |
 | :--- | :--- | :--- | :--- |
-| `DATABASE_URL` | Server Only | `postgresql://postgres.wqsktcdkkpkbkkvmxifk:<pass>@aws-0-<region>.pooler.supabase.com:6543/postgres` | Must use Supabase Pooler host (`:6543`), never IPv6 direct `:5432`. |
-| `PUBLIC_BASE_URL` | Server & OAuth Builder | `https://instaauto-sandy.vercel.app` | **Strictly no trailing slash.** Verified by checking the OAuth button's `redirect_uri` (must never default to `localhost:3000`). |
-| `META_APP_ID` | Public / Server | `1505900924942089` | Matches `Vakratunda Automation` Meta App ID. |
-| `META_CONFIG_ID` | Public / Server | `1710933550386209` | Matches `Instagram API (Unified login)` Configuration ID. |
+| `DATABASE_URL` | Server Only | `postgresql://postgres.<SUPABASE_PROJECT_REF>:<pass>@aws-0-<region>.pooler.supabase.com:6543/postgres` | Must use Supabase Pooler host (`:6543`), never IPv6 direct `:5432`. |
+| `PUBLIC_BASE_URL` | Server & OAuth Builder | `https://<your-app>.vercel.app` | **Strictly no trailing slash.** Verified by checking the OAuth button's `redirect_uri` (must never default to `localhost:3000`). |
+| `META_APP_ID` | Public / Server | `<META_APP_ID>` | Matches `<Meta app name>` Meta App ID. |
+| `META_CONFIG_ID` | Public / Server | `<META_CONFIG_ID>` | Matches `Instagram API (Unified login)` Configuration ID. |
 | `META_APP_SECRET` | Server Only | `<REDACTED>` | Used for OAuth code exchange and `X-Hub-Signature-256` HMAC-SHA256 verification. |
-| `META_ACCESS_TOKEN` | Server Only | `<REDACTED>` | Fallback/initial Graph API v26.0 Bearer token for `@vakratunda_.mahakaya`. |
+| `META_ACCESS_TOKEN` | Server Only | `<REDACTED>` | Fallback/initial Graph API v26.0 Bearer token for `@<your_account>`. |
 | `WEBHOOK_VERIFY_TOKEN` | Server Only | `<REDACTED>` | Exact verification token entered in Meta Section 3 (*Configure webhooks*). |
 | `TOKEN_ENCRYPTION_KEY` | Server Only | 32-byte random hex (`openssl rand -hex 32`) | Provisioned **prior to first OAuth login** so stored encrypted tokens survive `META_APP_SECRET` rotation. |
-| `CRON_SECRET` | Server Only | 64-char hex (`930c...a82f`) | Must match identically across `.env.local`, Vercel Production Env Vars, and Supabase Vault (`metaauto_cron_secret`). |
+| `CRON_SECRET` | Server Only | 64-char hex (`<redacted>`) | Must match identically across `.env.local`, Vercel Production Env Vars, and Supabase Vault (`metaauto_cron_secret`). |
 | `ADMIN_PASSWORD` | Server Only (Middleware) | `<REDACTED>` | Enforces constant-time HTTP Basic Auth on `/`, `/api/dashboard`, `/api/rules/*`, and `/api/jobs/*`. |
 
 ### 2.2 Local Windows PowerShell Secret Loading Standard
 To avoid pasting raw Bearer tokens or secrets into PowerShell command history (`PSReadLine`), all local operator verification commands load `.env.local` strictly into process memory:
 
 ```powershell
-cd C:\Users\mahip\OneDrive\Desktop\METAAUTO
+cd <project folder>
 Get-Content .env.local | ForEach-Object {
   if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$') {
     [Environment]::SetEnvironmentVariable(
@@ -86,7 +86,7 @@ Applying `supabase/migrations/0001_initial_schema.sql` enabled the `pgcrypto` ex
 
 | Table | Primary Responsibility | Key Columns & Concurrency / Integrity Mechanics |
 | :--- | :--- | :--- |
-| `public.tenants` | Connected Instagram Professional account registry | `ig_account_id` (`17841435855127115`), `ig_username` (`vakratunda_.mahakaya`), encrypted access token, `status` (`ACTIVE` / `EXPIRED`), per-minute rate cap (`12 /min`). |
+| `public.tenants` | Connected Instagram Professional account registry | `ig_account_id` (`<IG_ACCOUNT_ID>`), `ig_username` (`<your_account>`), encrypted access token, `status` (`ACTIVE` / `EXPIRED`), per-minute rate cap (`12 /min`). |
 | `public.automation_rules` | Keyword triggers and reply templates per tenant | Trigger keyword (`LINK`), match type (`CONTAINS`, `EXACT`, `STARTS_WITH`, `REGEX`, `ANY`), target `media_id` (`NULL` / `*` for all posts), DM text, optional Quick Reply button, comma-separated public comment reply variants, `ACTIVE` toggle. |
 | `public.webhook_events` | Immutable audit ledger & idempotency barrier | Unique `event_id` (`comment_id` / `message_id`) with conflict-ignore deduplication so Meta's 7-day retries or overlapping 5-min polls never double-enqueue jobs. |
 | `public.conversations` | Per-user 24-hour DM messaging window state | Tracks `(tenant_id, igsid)` conversation state (`WINDOW_24H_OPEN` upon inbound DM/Quick Reply tap; `WINDOW_CLOSED` upon expiry or Meta error `#10 / 2534022`). |
@@ -96,10 +96,10 @@ Applying `supabase/migrations/0001_initial_schema.sql` enabled the `pgcrypto` ex
 
 ## 4. Pre-Live Production SQL Hardening Pass
 
-Immediately after verifying the initial Vercel deployment, three database discrepancies were identified and fixed in a single SQL pass inside the Supabase SQL Editor (`wqsktcdkkpkbkkvmxifk`):
+Immediately after verifying the initial Vercel deployment, three database discrepancies were identified and fixed in a single SQL pass inside the Supabase SQL Editor (`<SUPABASE_PROJECT_REF>`):
 
 1. **Unprotected PostgREST Surface:** Newly created tables in `public.*` did not yet have Row Level Security (RLS) enabled, which leaves tables exposed via Supabase's auto-generated REST API if the `anon` key is ever referenced.
-2. **Placeholder Tenant Handle (`@default_ig_account`):** The initial tenant row for `17841435855127115` stored `ig_username = 'default_ig_account'` instead of `'vakratunda_.mahakaya'`. Because `src/lib/ingestion.ts:80-86` compares `commenterUsername` against `tenant.ig_username` when polled comments omit `from.id`, syncing the real handle was mandatory before enabling polling.
+2. **Placeholder Tenant Handle (`@default_ig_account`):** The initial tenant row for `<IG_ACCOUNT_ID>` stored `ig_username = 'default_ig_account'` instead of `'<your_account>'`. Because `src/lib/ingestion.ts:80-86` compares `commenterUsername` against `tenant.ig_username` when polled comments omit `from.id`, syncing the real handle was mandatory before enabling polling.
 3. **Synthetic Local Smoke-Test Rows:** Two `FAILED` synthetic test rows (`comment_test_%`) left over from local pre-deploy verification were cluttering the production **Outbound Jobs** and **Webhook Events** tables.
 
 ### 4.1 Executed Hardening & Cleanup SQL
@@ -115,8 +115,8 @@ ALTER TABLE public.outbound_jobs ENABLE ROW LEVEL SECURITY;
 
 -- 2. Sync real Instagram username for the polled-comment self-loop guard
 UPDATE public.tenants
-SET ig_username = 'vakratunda_.mahakaya'
-WHERE ig_account_id = '17841435855127115';
+SET ig_username = '<your_account>'
+WHERE ig_account_id = '<IG_ACCOUNT_ID>';
 
 -- 3. Purge synthetic pre-deploy local smoke-test artifacts
 DELETE FROM public.outbound_jobs WHERE recipient_ref LIKE 'comment_test_%';
@@ -124,8 +124,8 @@ DELETE FROM public.webhook_events WHERE event_id LIKE 'comment_test_%';
 ```
 
 ### 4.2 Post-SQL Verification Gate (Passed)
-Clicking **Refresh** on `https://instaauto-sandy.vercel.app/` immediately confirmed:
-* **Tenant Header:** Updated from `@default_ig_account` → **`@vakratunda_.mahakaya`** (`ACTIVE` · ID: `17841435855127115` · Rate cap: `12 /min`).
+Clicking **Refresh** on `https://<your-app>.vercel.app/` immediately confirmed:
+* **Tenant Header:** Updated from `@default_ig_account` → **`@<your_account>`** (`ACTIVE` · ID: `<IG_ACCOUNT_ID>` · Rate cap: `12 /min`).
 * **Outbound Jobs Counter:** Dropped from `2 (FAILED)` → **`(0)`**.
 * **Webhook Events Counter:** Dropped to **`(0)`**.
 * **RLS Status:** Enabled on all 5 `public.*` tables (`tenants`, `automation_rules`, `webhook_events`, `conversations`, `outbound_jobs`).
@@ -134,7 +134,7 @@ Clicking **Refresh** on `https://instaauto-sandy.vercel.app/` immediately confir
 
 ## 5. First Live Automation Rule & Pre-Meta Verification Gates
 
-Before connecting Meta webhooks, the production dashboard (`https://instaauto-sandy.vercel.app/`) passed two functional verification gates with zero external Meta API calls.
+Before connecting Meta webhooks, the production dashboard (`https://<your-app>.vercel.app/`) passed two functional verification gates with zero external Meta API calls.
 
 ### 5.1 Live Rule Configuration (`Configured Rules (1)`)
 
@@ -160,14 +160,14 @@ Hovered **Connect Instagram (Unified Login)** on the live production dashboard a
 
 ```text
 [https://www.facebook.com/v26.0/dialog/oauth](https://www.facebook.com/v26.0/dialog/oauth)
-  ?client_id=1505900924942089
-  &config_id=1710933550386209
-  &redirect_uri=https%3A%2F%2Finstaauto-sandy.vercel.app%2Fapi%2Fauth%2Fmeta%2Fcallback
+  ?client_id=<META_APP_ID>
+  &config_id=<META_CONFIG_ID>
+  &redirect_uri=https%3A%2F%2F<your-app>.vercel.app%2Fapi%2Fauth%2Fmeta%2Fcallback
   &response_type=code
   &prompt=login
 ```
 
-* Confirmed `PUBLIC_BASE_URL` (`https://instaauto-sandy.vercel.app`) had no trailing slash and `prompt=login` was present from commit `375bbb0`.
+* Confirmed `PUBLIC_BASE_URL` (`https://<your-app>.vercel.app`) had no trailing slash and `prompt=login` was present from commit `375bbb0`.
 
 ---
 
@@ -175,10 +175,10 @@ Hovered **Connect Instagram (Unified Login)** on the live production dashboard a
 
 | Verification Checkpoint | Expected Outcome | Observed Result |
 | :--- | :--- | :--- |
-| Vercel Hobby Production Deploy | Build succeeds with `"crons": []` and `maxDuration = 60` | **PASS** (`instaauto-sandy.vercel.app`) |
+| Vercel Hobby Production Deploy | Build succeeds with `"crons": []` and `maxDuration = 60` | **PASS** (`<your-app>.vercel.app`) |
 | Supabase Pooler Connectivity | Zero IPv6 errors; singleton pool active | **PASS** (Port `6543` Pooler) |
 | All 5 Tables RLS Locked | `ENABLE ROW LEVEL SECURITY` active on `public.*` | **PASS** |
-| Tenant Handle Synced | `@vakratunda_.mahakaya` matches live IG account | **PASS** |
+| Tenant Handle Synced | `@<your_account>` matches live IG account | **PASS** |
 | Synthetic Test Data Purged | `Outbound Jobs (0)`, `Webhook Events (0)` | **PASS** |
 | First Rule Active & Dry-Run Verified | `LINK` (`CONTAINS`, `*`) matches sample text | **PASS** |
-| OAuth Redirect URI Parity | Points to `https://instaauto-sandy.vercel.app/api/auth/meta/callback` | **PASS** |
+| OAuth Redirect URI Parity | Points to `https://<your-app>.vercel.app/api/auth/meta/callback` | **PASS** |

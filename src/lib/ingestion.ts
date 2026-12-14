@@ -1,7 +1,25 @@
-import { query, withTransaction } from "@/db/client";
-import type { AutomationRuleRow, TenantRow } from "@/db/types";
-import { encryptToken } from "@/lib/crypto";
-import { evaluateRules } from "@/lib/rule-engine";
+import type { PoolClient } from "pg";
+import { withTransaction } from "@/db/client";
+import type {
+  AutomationRuleRow,
+  CommentStatus,
+  ConversationRow,
+  TenantRow,
+} from "@/db/types";
+import { createTrackedLink, linkUrl, logFunnelEvent, renderMessage } from "@/lib/funnel";
+import { evaluateRules, pickPublicReplyVariant } from "@/lib/rule-engine";
+import { getSettings, isAllowedAccount } from "@/lib/tenant";
+
+export { ensureDefaultTenantSeeded } from "@/lib/tenant";
+
+/** Meta only allows a private reply to a comment within 7 days of it being posted. */
+const PRIVATE_REPLY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Words that count as "yes, send it" after the first DM (English + common Hinglish). */
+const YES_WORDS = new Set([
+  "yes", "y", "yes please", "yess", "yep", "yeah", "ok", "okay", "send", "send it",
+  "link", "haan", "ha", "han", "haa", "ji", "haan ji", "please", "pls", "plz", "interested",
+]);
 
 export interface CommentIngestionInput {
   igAccountId: string;
@@ -10,6 +28,7 @@ export interface CommentIngestionInput {
   text: string;
   commenterIgsid: string | null;
   commenterUsername: string | null;
+  commentedAt?: string | null;
   eventType: "COMMENT" | "POLL_COMMENT";
   rawPayload: Record<string, unknown>;
 }
@@ -21,58 +40,162 @@ export interface MessageIngestionInput {
   text: string;
   isEcho: boolean;
   isQuickReply: boolean;
+  quickReplyPayload?: string | null;
   rawPayload: Record<string, unknown>;
 }
 
 export interface IngestionOutcome {
   status:
     | "enqueued"
+    | "awaiting_approval"
+    | "skipped"
     | "duplicate"
     | "no_rule_matched"
     | "ignored_self"
     | "ignored_echo"
     | "ignored_unknown_tenant";
   jobsCreated: number;
+  reason?: string;
 }
 
-export async function ensureDefaultTenantSeeded(): Promise<void> {
-  const igAccountId = process.env.IG_ACCOUNT_ID?.trim();
-  const accessToken = process.env.META_ACCESS_TOKEN?.trim();
-  if (!igAccountId || !accessToken) {
-    return;
-  }
+function isRuleLive(rule: AutomationRuleRow, now = Date.now()): boolean {
+  if (!rule.is_active) return false;
+  if (rule.starts_at && new Date(rule.starts_at).getTime() > now) return false;
+  if (rule.ends_at && new Date(rule.ends_at).getTime() < now) return false;
+  return true;
+}
 
-  const existing = await query<{ id: string }>(
-    `SELECT id FROM tenants WHERE ig_account_id = $1 LIMIT 1`,
-    [igAccountId]
-  );
-
-  if (existing.rows.length > 0) {
-    return;
-  }
-
-  const encrypted = encryptToken(accessToken);
-  await query(
-    `INSERT INTO tenants (ig_account_id, ig_username, access_token_enc, token_status, rate_limit_per_min)
-     VALUES ($1, $2, $3, 'ACTIVE', 12)
-     ON CONFLICT (ig_account_id) DO NOTHING`,
-    [igAccountId, process.env.IG_USERNAME?.trim() || "default_ig_account", encrypted]
+async function setCommentStatus(
+  client: PoolClient,
+  tenantId: string,
+  commentId: string,
+  status: CommentStatus,
+  ruleId: string | null,
+  reason: string | null
+): Promise<void> {
+  await client.query(
+    `UPDATE comments SET status = $3, rule_id = COALESCE($4, rule_id), reason = $5, updated_at = NOW()
+     WHERE tenant_id = $1 AND comment_id = $2`,
+    [tenantId, commentId, status, ruleId, reason]
   );
 }
 
-export async function ingestCommentEvent(
-  input: CommentIngestionInput
-): Promise<IngestionOutcome> {
+/**
+ * Queues the first DM (a private reply to the comment) for one comment + campaign.
+ * The tracked product link goes IN this first message: Meta allows only one private reply
+ * per comment, and inbound DM webhooks may not arrive without Advanced Access, so the funnel
+ * must not depend on the person replying.
+ */
+export async function enqueueFirstDm(
+  client: PoolClient,
+  tenant: TenantRow,
+  comment: {
+    commentId: string;
+    mediaId: string | null;
+    igsid: string | null;
+    username: string | null;
+  },
+  rule: AutomationRuleRow,
+  opts: { publicReply: boolean }
+): Promise<number> {
+  let linkToken: string | null = null;
+  if (rule.product_id) {
+    linkToken = await createTrackedLink(
+      {
+        tenantId: tenant.id,
+        productId: rule.product_id,
+        ruleId: rule.id,
+        commentId: comment.commentId,
+        igsid: comment.igsid,
+        username: comment.username,
+      },
+      client
+    );
+  }
+
+  const text = renderMessage(
+    rule.dm_text,
+    { link: linkToken ? linkUrl(linkToken) : null, username: comment.username },
+    true
+  );
+
+  const hasFollowup = Boolean(rule.followup_text?.trim());
+  await client.query(
+    `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
+     VALUES ($1, $2, 'PRIVATE_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
+    [
+      tenant.id,
+      comment.commentId,
+      comment.commentId,
+      JSON.stringify({
+        text,
+        quick_reply_label: hasFollowup ? rule.quick_reply_label : null,
+        quick_reply_payload: `RULE:${rule.id}`,
+        comment_id: comment.commentId,
+        igsid: comment.igsid,
+        rule_id: rule.id,
+        media_id: comment.mediaId,
+        link_token: linkToken,
+        kind: "FIRST_DM",
+      }),
+    ]
+  );
+  let jobs = 1;
+
+  if (comment.igsid) {
+    // A comment does NOT open the 24h messaging window; only the person messaging us does.
+    await client.query(
+      `INSERT INTO conversations (tenant_id, igsid, ig_username, fsm_state, last_rule_id, last_link_token)
+       VALUES ($1, $2, $3, 'AWAITING_REPLY', $4, $5)
+       ON CONFLICT (tenant_id, igsid) DO UPDATE SET
+         ig_username = COALESCE(EXCLUDED.ig_username, conversations.ig_username),
+         fsm_state = CASE WHEN conversations.fsm_state = 'LEAD_CAPTURED'
+                          THEN conversations.fsm_state ELSE 'AWAITING_REPLY' END,
+         last_rule_id = EXCLUDED.last_rule_id,
+         last_link_token = COALESCE(EXCLUDED.last_link_token, conversations.last_link_token),
+         updated_at = NOW()`,
+      [tenant.id, comment.igsid, comment.username, rule.id, linkToken]
+    );
+  }
+
+  const publicText = opts.publicReply ? pickPublicReplyVariant(rule.public_reply_variants) : null;
+  if (publicText) {
+    await client.query(
+      `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
+       VALUES ($1, $2, 'PUBLIC_COMMENT_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
+      [
+        tenant.id,
+        comment.commentId,
+        comment.commentId,
+        JSON.stringify({
+          text: publicText,
+          comment_id: comment.commentId,
+          rule_id: rule.id,
+          media_id: comment.mediaId,
+        }),
+      ]
+    );
+    jobs += 1;
+  }
+
+  await setCommentStatus(client, tenant.id, comment.commentId, "QUEUED", rule.id, null);
+  return jobs;
+}
+
+export async function ingestCommentEvent(input: CommentIngestionInput): Promise<IngestionOutcome> {
   if (input.commenterIgsid && input.commenterIgsid === input.igAccountId) {
     return { status: "ignored_self", jobsCreated: 0 };
   }
+  if (!isAllowedAccount(input.igAccountId)) {
+    return { status: "ignored_unknown_tenant", jobsCreated: 0 };
+  }
 
   return withTransaction(async (client) => {
-    const tenantRes = await client.query<TenantRow>(
-      `SELECT * FROM tenants WHERE ig_account_id = $1 LIMIT 1`,
-      [input.igAccountId]
-    );
-    const tenant = tenantRes.rows[0];
+    const tenant = (
+      await client.query<TenantRow>(`SELECT * FROM tenants WHERE ig_account_id = $1 LIMIT 1`, [
+        input.igAccountId,
+      ])
+    ).rows[0];
     if (!tenant) {
       return { status: "ignored_unknown_tenant", jobsCreated: 0 };
     }
@@ -85,114 +208,117 @@ export async function ingestCommentEvent(
       return { status: "ignored_self", jobsCreated: 0 };
     }
 
+    // Webhook and poller both land here; the comment id makes the second one a no-op.
     const eventRes = await client.query<{ id: string }>(
       `INSERT INTO webhook_events (tenant_id, event_id, event_type, payload)
        VALUES ($1, $2, $3, $4::jsonb)
        ON CONFLICT (event_id) DO NOTHING
        RETURNING id`,
-      [
-        tenant.id,
-        input.commentId,
-        input.eventType,
-        JSON.stringify(input.rawPayload),
-      ]
+      [tenant.id, input.commentId, input.eventType, JSON.stringify(input.rawPayload)]
     );
-
     if (eventRes.rows.length === 0) {
       return { status: "duplicate", jobsCreated: 0 };
     }
 
-    const rulesRes = await client.query<AutomationRuleRow>(
-      `SELECT * FROM automation_rules
-       WHERE tenant_id = $1 AND is_active = TRUE`,
-      [tenant.id]
-    );
-
-    const match = evaluateRules(rulesRes.rows, {
-      text: input.text,
-      mediaId: input.mediaId,
-    });
-
-    if (!match) {
-      return { status: "no_rule_matched", jobsCreated: 0 };
-    }
-
-    if (input.commenterIgsid) {
-      await client.query(
-        `INSERT INTO conversations (tenant_id, igsid, ig_username, fsm_state, window_expires_at)
-         VALUES ($1, $2, $3, 'AWAITING_REPLY', NOW() + INTERVAL '24 hours')
-         ON CONFLICT (tenant_id, igsid) DO UPDATE SET
-           ig_username = COALESCE(EXCLUDED.ig_username, conversations.ig_username),
-           fsm_state = CASE
-             WHEN conversations.fsm_state = 'WINDOW_CLOSED' THEN 'AWAITING_REPLY'
-             ELSE conversations.fsm_state
-           END,
-           window_expires_at = GREATEST(
-             COALESCE(conversations.window_expires_at, NOW()),
-             NOW() + INTERVAL '24 hours'
-           ),
-           updated_at = NOW()`,
-        [tenant.id, input.commenterIgsid, input.commenterUsername]
-      );
-    }
-
-    let jobsCreated = 0;
-
     await client.query(
-      `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
-       VALUES ($1, $2, 'PRIVATE_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
+      `INSERT INTO comments (tenant_id, comment_id, media_id, igsid, username, text, commented_at, source)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (tenant_id, comment_id) DO NOTHING`,
       [
         tenant.id,
         input.commentId,
-        input.commentId,
-        JSON.stringify({
-          text: match.rule.dm_text,
-          quick_reply_label: match.rule.quick_reply_label,
-          comment_id: input.commentId,
-          igsid: input.commenterIgsid,
-          rule_id: match.rule.id,
-          media_id: input.mediaId,
-        }),
+        input.mediaId,
+        input.commenterIgsid,
+        input.commenterUsername,
+        input.text,
+        input.commentedAt ?? new Date().toISOString(),
+        input.eventType === "POLL_COMMENT" ? "POLL" : "WEBHOOK",
       ]
     );
-    jobsCreated += 1;
+    await logFunnelEvent({ tenantId: tenant.id, kind: "COMMENT" }, client);
 
-    if (match.publicReplyText) {
-      await client.query(
-        `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
-         VALUES ($1, $2, 'PUBLIC_COMMENT_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
-        [
-          tenant.id,
-          input.commentId,
-          input.commentId,
-          JSON.stringify({
-            text: match.publicReplyText,
-            comment_id: input.commentId,
-            rule_id: match.rule.id,
-            media_id: input.mediaId,
-          }),
-        ]
-      );
-      jobsCreated += 1;
+    const rules = (
+      await client.query<AutomationRuleRow>(
+        `SELECT * FROM automation_rules WHERE tenant_id = $1 AND is_active = TRUE`,
+        [tenant.id]
+      )
+    ).rows.filter((r) => isRuleLive(r));
+
+    const match = evaluateRules(rules, { text: input.text, mediaId: input.mediaId });
+    if (!match) {
+      await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", null, "No campaign matched");
+      return { status: "no_rule_matched", jobsCreated: 0 };
+    }
+    const rule = match.rule;
+
+    if (input.commentedAt) {
+      const age = Date.now() - new Date(input.commentedAt).getTime();
+      if (Number.isFinite(age) && age > PRIVATE_REPLY_MAX_AGE_MS) {
+        const reason = "Older than 7 days, Instagram no longer allows a DM reply";
+        await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", rule.id, reason);
+        return { status: "skipped", jobsCreated: 0, reason };
+      }
     }
 
+    if (rule.once_per_user && input.commenterIgsid) {
+      const prior = await client.query(
+        `SELECT 1 FROM comments
+         WHERE tenant_id = $1 AND igsid = $2 AND rule_id = $3 AND comment_id <> $4
+           AND status IN ('QUEUED', 'SENT')
+         LIMIT 1`,
+        [tenant.id, input.commenterIgsid, rule.id, input.commentId]
+      );
+      if (prior.rows.length > 0) {
+        const reason = "Already sent this campaign to this person";
+        await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", rule.id, reason);
+        return { status: "skipped", jobsCreated: 0, reason };
+      }
+    }
+
+    if (!rule.auto_send) {
+      await setCommentStatus(client, tenant.id, input.commentId, "AWAITING_APPROVAL", rule.id, null);
+      return { status: "awaiting_approval", jobsCreated: 0 };
+    }
+
+    const settings = await getSettings(tenant.id, client);
+    const jobsCreated = await enqueueFirstDm(
+      client,
+      tenant,
+      {
+        commentId: input.commentId,
+        mediaId: input.mediaId,
+        igsid: input.commenterIgsid,
+        username: input.commenterUsername,
+      },
+      rule,
+      { publicReply: settings.public_reply_enabled }
+    );
     return { status: "enqueued", jobsCreated };
   });
 }
 
-export async function ingestMessageEvent(
-  input: MessageIngestionInput
-): Promise<IngestionOutcome> {
+function normalizeReply(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export async function ingestMessageEvent(input: MessageIngestionInput): Promise<IngestionOutcome> {
   if (input.isEcho || input.senderIgsid === input.igAccountId) {
     return { status: "ignored_echo", jobsCreated: 0 };
   }
+  if (!isAllowedAccount(input.igAccountId)) {
+    return { status: "ignored_unknown_tenant", jobsCreated: 0 };
+  }
 
   return withTransaction(async (client) => {
-    const tenantRes = await client.query<TenantRow>(
-      `SELECT * FROM tenants WHERE ig_account_id = $1 LIMIT 1`,
-      [input.igAccountId]
-    );
-    const tenant = tenantRes.rows[0];
+    const tenant = (
+      await client.query<TenantRow>(`SELECT * FROM tenants WHERE ig_account_id = $1 LIMIT 1`, [
+        input.igAccountId,
+      ])
+    ).rows[0];
     if (!tenant) {
       return { status: "ignored_unknown_tenant", jobsCreated: 0 };
     }
@@ -209,39 +335,129 @@ export async function ingestMessageEvent(
         JSON.stringify(input.rawPayload),
       ]
     );
-
     if (eventRes.rows.length === 0) {
       return { status: "duplicate", jobsCreated: 0 };
     }
 
-    const nextState = input.isQuickReply ? "LEAD_CAPTURED" : "AWAITING_REPLY";
-    await client.query(
-      `INSERT INTO conversations (tenant_id, igsid, fsm_state, window_expires_at)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')
-       ON CONFLICT (tenant_id, igsid) DO UPDATE SET
-         fsm_state = $3,
-         window_expires_at = NOW() + INTERVAL '24 hours',
-         updated_at = NOW()`,
-      [tenant.id, input.senderIgsid, nextState]
-    );
+    // The person wrote to us: the 24-hour window opens now.
+    const conv = (
+      await client.query<ConversationRow>(
+        `INSERT INTO conversations (tenant_id, igsid, fsm_state, window_expires_at)
+         VALUES ($1, $2, 'AWAITING_REPLY', NOW() + INTERVAL '24 hours')
+         ON CONFLICT (tenant_id, igsid) DO UPDATE SET
+           window_expires_at = NOW() + INTERVAL '24 hours',
+           updated_at = NOW()
+         RETURNING *`,
+        [tenant.id, input.senderIgsid]
+      )
+    ).rows[0]!;
 
-    const rulesRes = await client.query<AutomationRuleRow>(
-      `SELECT * FROM automation_rules
-       WHERE tenant_id = $1
-         AND is_active = TRUE
-         AND (media_id IS NULL OR media_id = '' OR media_id = '*')`,
-      [tenant.id]
-    );
+    // Bug fix: a "YES" reply or a tap on the quick reply used to get no answer.
+    let followupRuleId: string | null = null;
+    const qp = input.quickReplyPayload ?? "";
+    if (qp.startsWith("RULE:")) {
+      followupRuleId = qp.slice("RULE:".length);
+    } else if (YES_WORDS.has(normalizeReply(input.text)) && conv.last_rule_id) {
+      followupRuleId = conv.last_rule_id;
+    }
 
-    const match = evaluateRules(rulesRes.rows, {
-      text: input.text,
-      mediaId: null,
-    });
+    if (followupRuleId) {
+      const rule = (
+        await client.query<AutomationRuleRow>(
+          `SELECT * FROM automation_rules WHERE id = $1 AND tenant_id = $2`,
+          [followupRuleId, tenant.id]
+        )
+      ).rows[0];
 
+      if (rule && rule.followup_text?.trim()) {
+        const already = await client.query(
+          `SELECT 1 FROM outbound_jobs
+           WHERE tenant_id = $1 AND job_type = 'DM_REPLY' AND recipient_ref = $2
+             AND payload->>'rule_id' = $3 AND payload->>'kind' = 'FOLLOWUP'
+             AND status IN ('PENDING', 'PROCESSING', 'SENT')
+             AND created_at > NOW() - INTERVAL '24 hours'
+           LIMIT 1`,
+          [tenant.id, input.senderIgsid, rule.id]
+        );
+        if (already.rows.length > 0) {
+          return { status: "skipped", jobsCreated: 0, reason: "Follow-up already sent" };
+        }
+
+        let linkToken = conv.last_rule_id === rule.id ? conv.last_link_token : null;
+        if (!linkToken && rule.product_id) {
+          linkToken = await createTrackedLink(
+            {
+              tenantId: tenant.id,
+              productId: rule.product_id,
+              ruleId: rule.id,
+              commentId: null,
+              igsid: input.senderIgsid,
+              username: conv.ig_username,
+            },
+            client
+          );
+        }
+
+        const text = renderMessage(
+          rule.followup_text,
+          { link: linkToken ? linkUrl(linkToken) : null, username: conv.ig_username },
+          false
+        );
+        await client.query(
+          `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
+           VALUES ($1, $2, 'DM_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
+          [
+            tenant.id,
+            input.messageId,
+            input.senderIgsid,
+            JSON.stringify({
+              text,
+              igsid: input.senderIgsid,
+              rule_id: rule.id,
+              link_token: linkToken,
+              kind: "FOLLOWUP",
+            }),
+          ]
+        );
+        await client.query(
+          `UPDATE conversations SET fsm_state = 'LEAD_CAPTURED', last_link_token = COALESCE($3, last_link_token),
+             updated_at = NOW()
+           WHERE tenant_id = $1 AND igsid = $2`,
+          [tenant.id, input.senderIgsid, linkToken]
+        );
+        return { status: "enqueued", jobsCreated: 1 };
+      }
+    }
+
+    // Otherwise: keyword campaigns that apply to DMs (no post selected).
+    const rules = (
+      await client.query<AutomationRuleRow>(
+        `SELECT * FROM automation_rules
+         WHERE tenant_id = $1 AND is_active = TRUE
+           AND (media_id IS NULL OR media_id = '' OR media_id = '*')`,
+        [tenant.id]
+      )
+    ).rows.filter((r) => isRuleLive(r));
+
+    const match = evaluateRules(rules, { text: input.text, mediaId: null });
     if (!match) {
       return { status: "no_rule_matched", jobsCreated: 0 };
     }
 
+    let linkToken: string | null = null;
+    if (match.rule.product_id) {
+      linkToken = await createTrackedLink(
+        {
+          tenantId: tenant.id,
+          productId: match.rule.product_id,
+          ruleId: match.rule.id,
+          commentId: null,
+          igsid: input.senderIgsid,
+          username: conv.ig_username,
+        },
+        client
+      );
+    }
     await client.query(
       `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
        VALUES ($1, $2, 'DM_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
@@ -250,14 +466,25 @@ export async function ingestMessageEvent(
         input.messageId,
         input.senderIgsid,
         JSON.stringify({
-          text: match.rule.dm_text,
+          text: renderMessage(
+            match.rule.dm_text,
+            { link: linkToken ? linkUrl(linkToken) : null, username: conv.ig_username },
+            true
+          ),
           quick_reply_label: match.rule.quick_reply_label,
+          quick_reply_payload: `RULE:${match.rule.id}`,
           igsid: input.senderIgsid,
           rule_id: match.rule.id,
+          link_token: linkToken,
+          kind: "RULE_DM",
         }),
       ]
     );
-
+    await client.query(
+      `UPDATE conversations SET last_rule_id = $3, last_link_token = COALESCE($4, last_link_token), updated_at = NOW()
+       WHERE tenant_id = $1 AND igsid = $2`,
+      [tenant.id, input.senderIgsid, match.rule.id, linkToken]
+    );
     return { status: "enqueued", jobsCreated: 1 };
   });
 }

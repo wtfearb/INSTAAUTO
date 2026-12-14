@@ -1,4 +1,4 @@
-const GRAPH_BASE = "https://graph.facebook.com/v26.0";
+import { graphBase, metaFetchTimeoutMs, usesInstagramLogin } from "@/lib/config";
 
 export interface MetaGraphErrorBody {
   error?: {
@@ -29,18 +29,35 @@ export class MetaApiError extends Error {
   }
 }
 
+/** Network failure or timeout: the request may or may not have reached Meta. */
+export class MetaNetworkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MetaNetworkError";
+  }
+}
+
 async function graphRequest<T>(
   url: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
-    },
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers ?? {}),
+      },
+      cache: "no-store",
+      // Phase 0 fix: a hung Meta call used to hold the worker until Vercel killed it,
+      // which left jobs stuck in PROCESSING.
+      signal: AbortSignal.timeout(metaFetchTimeoutMs()),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new MetaNetworkError(`Meta request failed before a response: ${msg}`);
+  }
 
   const text = await res.text();
   let parsed: unknown = null;
@@ -67,6 +84,8 @@ async function graphRequest<T>(
 export interface SendMessagePayload {
   text: string;
   quickReplyLabel?: string | null;
+  /** Echoed back by Meta when the person taps the quick reply; used to send the follow-up. */
+  quickReplyPayload?: string | null;
 }
 
 function buildMessageObject(payload: SendMessagePayload) {
@@ -78,7 +97,7 @@ function buildMessageObject(payload: SendMessagePayload) {
         {
           content_type: "text",
           title: label.slice(0, 20),
-          payload: "QUICK_REPLY_ACTION",
+          payload: (payload.quickReplyPayload ?? "QUICK_REPLY_ACTION").slice(0, 1000),
         },
       ],
     };
@@ -92,7 +111,7 @@ export async function sendPrivateReply(
   commentId: string,
   payload: SendMessagePayload
 ): Promise<{ recipient_id?: string; message_id?: string }> {
-  const url = `${GRAPH_BASE}/${encodeURIComponent(igAccountId)}/messages`;
+  const url = `${graphBase()}/${encodeURIComponent(igAccountId)}/messages`;
   return graphRequest(url, {
     method: "POST",
     headers: {
@@ -111,7 +130,7 @@ export async function sendDirectMessage(
   igsid: string,
   payload: SendMessagePayload
 ): Promise<{ recipient_id?: string; message_id?: string }> {
-  const url = `${GRAPH_BASE}/${encodeURIComponent(igAccountId)}/messages`;
+  const url = `${graphBase()}/${encodeURIComponent(igAccountId)}/messages`;
   return graphRequest(url, {
     method: "POST",
     headers: {
@@ -129,7 +148,7 @@ export async function sendPublicCommentReply(
   commentId: string,
   message: string
 ): Promise<{ id?: string }> {
-  const url = `${GRAPH_BASE}/${encodeURIComponent(commentId)}/replies`;
+  const url = `${graphBase()}/${encodeURIComponent(commentId)}/replies`;
   return graphRequest(url, {
     method: "POST",
     headers: {
@@ -150,30 +169,93 @@ export interface PolledComment {
   };
 }
 
-export interface PolledMedia {
+export interface MediaSummary {
   id: string;
   caption?: string;
-  comments?: {
-    data?: PolledComment[];
-  };
+  media_type?: string;
+  media_product_type?: string;
+  permalink?: string;
+  thumbnail_url?: string;
+  media_url?: string;
+  timestamp?: string;
+  comments_count?: number;
 }
 
-export async function fetchLatestMediaComments(
+/** Recent posts with comment counts (one cheap call; used for the post picker and the poll gate). */
+export async function listRecentMedia(
   igAccountId: string,
   accessToken: string,
-  mediaLimit = 3
-): Promise<PolledMedia[]> {
-  const fields = "id,caption,comments.limit(25){id,text,timestamp,from,username}";
+  limit = 25
+): Promise<MediaSummary[]> {
   const params = new URLSearchParams({
-    fields,
-    limit: String(mediaLimit),
-    access_token: accessToken,
+    fields:
+      "id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp,comments_count",
+    limit: String(Math.min(Math.max(limit, 1), 50)),
   });
-  const url = `${GRAPH_BASE}/${encodeURIComponent(igAccountId)}/media?${params.toString()}`;
-  const data = await graphRequest<{ data?: PolledMedia[] }>(url, {
+  const url = `${graphBase()}/${encodeURIComponent(igAccountId)}/media?${params.toString()}`;
+  const data = await graphRequest<{ data?: MediaSummary[] }>(url, {
     method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
   return data.data ?? [];
+}
+
+/**
+ * All comments on one post, following Meta's paging cursor (Phase 0 fix: the old poller
+ * read only the first 25 comments of the 3 newest posts). Stops after maxPages.
+ */
+export async function fetchMediaComments(
+  mediaId: string,
+  accessToken: string,
+  maxPages = 20
+): Promise<PolledComment[]> {
+  const params = new URLSearchParams({
+    fields: "id,text,timestamp,username,from",
+    limit: "50",
+  });
+  let url: string | null = `${graphBase()}/${encodeURIComponent(mediaId)}/comments?${params.toString()}`;
+  const out: PolledComment[] = [];
+  for (let page = 0; url && page < maxPages; page += 1) {
+    const data: { data?: PolledComment[]; paging?: { next?: string } } = await graphRequest(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    out.push(...(data.data ?? []));
+    url = data.paging?.next ?? null;
+  }
+  return out;
+}
+
+/**
+ * Instagram-Login tokens last 60 days and must be refreshed (>= 24h old, still valid).
+ * Facebook-Login Page/BISU tokens do not use this endpoint.
+ */
+export async function refreshInstagramToken(
+  accessToken: string
+): Promise<{ accessToken: string; expiresInSeconds: number | null }> {
+  if (!usesInstagramLogin()) {
+    throw new Error("Token refresh applies only to Instagram-Login tokens (META_API_HOST=instagram)");
+  }
+  const base = graphBase().replace(/\/v[0-9.]+$/, "");
+  const params = new URLSearchParams({ grant_type: "ig_refresh_token", access_token: accessToken });
+  const res = await graphRequest<{ access_token: string; expires_in?: number }>(
+    `${base}/refresh_access_token?${params.toString()}`,
+    { method: "GET" }
+  );
+  return { accessToken: res.access_token, expiresInSeconds: res.expires_in ?? null };
+}
+
+/** Which webhook fields this account is subscribed to for this app (setup health check). */
+export async function getSubscribedFields(
+  igAccountId: string,
+  accessToken: string
+): Promise<string[]> {
+  const url = `${graphBase()}/${encodeURIComponent(igAccountId)}/subscribed_apps`;
+  const res = await graphRequest<{ data?: Array<{ subscribed_fields?: string[] }> }>(url, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return res.data?.flatMap((d) => d.subscribed_fields ?? []) ?? [];
 }
 
 export interface UnifiedLoginResult {
@@ -183,10 +265,70 @@ export interface UnifiedLoginResult {
   expiresInSeconds: number | null;
 }
 
+/** Instagram API with Instagram Login (no Facebook Page needed); tokens last 60 days. */
+async function exchangeInstagramLoginCode(
+  code: string,
+  redirectUri: string
+): Promise<UnifiedLoginResult> {
+  const appId = process.env.META_APP_ID;
+  const appSecret = process.env.META_APP_SECRET;
+  if (!appId || !appSecret) {
+    throw new Error("META_APP_ID and META_APP_SECRET must be configured");
+  }
+  const oauthBase = (process.env.META_IG_OAUTH_BASE?.trim() || "https://api.instagram.com").replace(/\/$/, "");
+  const form = new URLSearchParams({
+    client_id: appId,
+    client_secret: appSecret,
+    grant_type: "authorization_code",
+    redirect_uri: redirectUri,
+    code,
+  });
+  const shortRes = await graphRequest<{
+    access_token?: string;
+    user_id?: string | number;
+    data?: Array<{ access_token: string; user_id: string | number }>;
+  }>(`${oauthBase}/oauth/access_token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+  const shortToken = shortRes.access_token ?? shortRes.data?.[0]?.access_token;
+  if (!shortToken) {
+    throw new Error("Instagram login returned no access token");
+  }
+  const base = graphBase().replace(/\/v[0-9.]+$/, "");
+  const longParams = new URLSearchParams({
+    grant_type: "ig_exchange_token",
+    client_secret: appSecret,
+    access_token: shortToken,
+  });
+  const longRes = await graphRequest<{ access_token: string; expires_in?: number }>(
+    `${base}/access_token?${longParams.toString()}`,
+    { method: "GET" }
+  );
+  const me = await graphRequest<{ user_id?: string; id?: string; username?: string }>(
+    `${graphBase()}/me?fields=user_id,username`,
+    { method: "GET", headers: { Authorization: `Bearer ${longRes.access_token}` } }
+  );
+  const igAccountId = String(me.user_id ?? me.id ?? "");
+  if (!igAccountId) {
+    throw new Error("Could not read the Instagram account id after login");
+  }
+  return {
+    igAccountId,
+    igUsername: me.username ?? "instagram_account",
+    accessToken: longRes.access_token,
+    expiresInSeconds: longRes.expires_in ?? null,
+  };
+}
+
 export async function exchangeUnifiedLoginCode(
   code: string,
   redirectUri: string
 ): Promise<UnifiedLoginResult> {
+  if (usesInstagramLogin()) {
+    return exchangeInstagramLoginCode(code, redirectUri);
+  }
   const appId = process.env.META_APP_ID;
   const appSecret = process.env.META_APP_SECRET;
   if (!appId || !appSecret) {
@@ -203,7 +345,7 @@ export async function exchangeUnifiedLoginCode(
   const shortRes = await graphRequest<{
     access_token: string;
     expires_in?: number;
-  }>(`${GRAPH_BASE}/oauth/access_token?${tokenParams.toString()}`, {
+  }>(`${graphBase()}/oauth/access_token?${tokenParams.toString()}`, {
     method: "GET",
   });
 
@@ -222,7 +364,7 @@ export async function exchangeUnifiedLoginCode(
     const longRes = await graphRequest<{
       access_token: string;
       expires_in?: number;
-    }>(`${GRAPH_BASE}/oauth/access_token?${longParams.toString()}`, {
+    }>(`${graphBase()}/oauth/access_token?${longParams.toString()}`, {
       method: "GET",
     });
     if (longRes.access_token) {
@@ -237,7 +379,7 @@ export async function exchangeUnifiedLoginCode(
   try {
     const assignedRes = await graphRequest<{
       data?: Array<{ id?: string; username?: string }>;
-    }>(`${GRAPH_BASE}/me/assigned_instagram_accounts?fields=id,username`, {
+    }>(`${graphBase()}/me/assigned_instagram_accounts?fields=id,username`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -271,7 +413,7 @@ export async function exchangeUnifiedLoginCode(
         username?: string;
       };
     }>;
-  }>(`${GRAPH_BASE}/me/accounts?${accountsParams.toString()}`, {
+  }>(`${graphBase()}/me/accounts?${accountsParams.toString()}`, {
     method: "GET",
   });
 
