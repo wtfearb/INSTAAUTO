@@ -1,0 +1,47 @@
+# INSTAAUTO
+
+Instagram comment-to-DM automation for small Instagram sellers (package name: metaauto-ig-dm).
+Built first for the owner's own account, then white-labelled: one Meta app per client, in the client's name.
+Stack: Next.js 15 (App Router, TypeScript) on Vercel Hobby, Supabase Postgres 16 through `pg` (no supabase-js),
+Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
+
+## How we work
+- Plan and document before building. Confirm the plan with the owner before writing feature code.
+- Ask before: git push, any deploy, migrations against a real database, changing live Meta app settings,
+  sending real DMs or emails, or touching production env vars.
+- Keep diffs small and run the checks below before calling anything done.
+
+## Commands
+- `npm run dev` starts the app on :3000
+- `npm run typecheck` and `npm run lint` before every commit
+- `npm run build` before anything that will be deployed
+- End-to-end tests run locally against a Meta stand-in and a local Postgres, never real Meta:
+  1. `npx tsx scripts/stubs/meta-stub.ts` (port 4010); start the app with `META_GRAPH_BASE=http://127.0.0.1:4010/v26.0`
+  2. Local DB at `postgresql://postgres@127.0.0.1:54329/instaauto` (or set `DATABASE_URL`)
+  3. `npx tsx scripts/e2e/phase0.ts`, `phase1.ts`, `phase3.ts` (store off, `ALLOW_LOG_MAIL=1`),
+     `phase2.ts` (only with `STORE_ENABLED=1` and test payment values)
+- `npm run test:webhook` sends a signed sample webhook
+
+## Where things are
+- `src/app/api/webhooks/instagram`: Meta webhook (fast ack, then drain)
+- `src/app/api/worker/drain`, `src/app/api/cron/*`: queue worker and cron entry points
+- `src/lib/meta-api.ts` Graph API client, `ingestion.ts` webhook and poll intake, `worker.ts` outbound queue
+- `src/lib/rule-engine.ts`, `funnel.ts`, `clients.ts`, `client-steps.ts`: automation rules, DM links, client setup
+- `src/lib/payments/`: Razorpay, Cashfree and a stub (store is off unless `STORE_ENABLED=1`)
+- `src/db/`: pg pool and types. `supabase/migrations/`: numbered SQL migrations
+- `manual/`: architecture, incidents (INC-01 to INC-10) and the client setup guide
+
+## Non-negotiables (each fixed a real production incident; details in manual/README.md section 3)
+- Never commit `.env*` files, print tokens, or paste Bearer tokens into commands. Env var names are in `.env.example`.
+- Webhooks: verify `X-Hub-Signature-256` over the raw body with `timingSafeEqual`, dedupe by event id,
+  keep the self-loop guard (account id AND case-insensitive username, plus `is_echo`).
+- Every `public.*` table has row level security enabled.
+- Only daily crons in `vercel.json` (Hobby plan). Five-minute jobs run in Supabase `pg_cron` + `pg_net`.
+- More rules load automatically when you work in Meta, queue or database files (see `.claude/rules/`).
+
+## Product docs
+- The PRD, business plan and Claude setup plan are Claude Docs, not files in this repo.
+  Ask the owner rather than guessing product decisions.
+
+# Compact instructions
+When compacting, keep failing test names and output, open decisions, files changed, and any step waiting on the owner.
