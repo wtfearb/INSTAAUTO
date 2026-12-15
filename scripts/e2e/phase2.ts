@@ -119,7 +119,7 @@ async function main() {
     pp.status
   );
   check("product page never shows the access link", !pp.text.includes("course-access"));
-  const home = await page(`/`);
+  const home = await page(`/shop`);
   check("store front lists the product", home.status === 200 && home.text.includes("Reels Masterclass"), home.status);
   const missing = await page(`/p/nope`);
   check("unknown product gives 404", missing.status === 404, missing.status);
