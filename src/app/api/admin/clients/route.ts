@@ -18,10 +18,29 @@ export async function GET() {
           )
         ).rows
       : [];
+    const tokens = clients.map((c) => c.source_link_token).filter((t): t is string => Boolean(t));
+    const sources = tokens.length
+      ? (
+          await query<{ token: string; username: string | null; comment_id: string | null; rule_name: string | null; media_id: string | null }>(
+            `SELECT l.token, l.username, l.comment_id, COALESCE(NULLIF(r.name, ''), r.trigger_keyword) AS rule_name, r.media_id
+             FROM tracked_links l LEFT JOIN automation_rules r ON r.id = l.rule_id
+             WHERE l.token = ANY($1::text[])`,
+            [tokens]
+          )
+        ).rows
+      : [];
     const tenants = (await query<{ id: string; ig_username: string | null }>(`SELECT id, ig_username FROM tenants ORDER BY created_at`)).rows;
     return NextResponse.json({
       ok: true,
-      clients: clients.map((c) => ({ ...c, steps: steps.filter((s) => s.client_id === c.id) })),
+      clients: clients.map((c) => {
+        const { source_link_token, ...rest } = c;
+        const s = sources.find((x) => x.token === source_link_token);
+        return {
+          ...rest,
+          source: s ? { username: s.username, rule_name: s.rule_name, media_id: s.media_id } : null,
+          steps: steps.filter((st) => st.client_id === c.id),
+        };
+      }),
       tenants,
     });
   } catch (err) {

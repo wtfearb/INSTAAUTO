@@ -71,7 +71,7 @@ export default function AdminApp({ notice, storeOn }: { notice: string | null; s
           </button>
         ))}
       </nav>
-      {tab === "overview" && <OverviewTab />}
+      {tab === "overview" && <OverviewTab storeOn={storeOn} />}
       {tab === "posts" && <PostsTab />}
       {storeOn && tab === "products" && <ProductsTab />}
       {tab === "campaigns" && <CampaignsTab storeOn={storeOn} />}

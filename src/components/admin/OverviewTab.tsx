@@ -23,6 +23,7 @@ interface Funnel {
     COMMENT: number;
     DM_SENT: number;
     LINK_CLICK: number;
+    LEAD: number;
     CHECKOUT_STARTED: number;
     PAID: number;
     revenue_paise: number;
@@ -33,7 +34,7 @@ interface Funnel {
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "–");
 
-export default function OverviewTab() {
+export default function OverviewTab({ storeOn }: { storeOn: boolean }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [funnel, setFunnel] = useState<Funnel | null>(null);
   const [days, setDays] = useState(7);
@@ -66,8 +67,12 @@ export default function OverviewTab() {
     { label: "Comments", value: t.COMMENT ?? 0 },
     { label: "DMs sent", value: t.DM_SENT ?? 0 },
     { label: "Link clicks", value: t.LINK_CLICK ?? 0 },
-    { label: "Checkouts", value: t.CHECKOUT_STARTED ?? 0 },
-    { label: "Paid", value: t.PAID ?? 0 },
+    ...(storeOn
+      ? [
+          { label: "Checkouts", value: t.CHECKOUT_STARTED ?? 0 },
+          { label: "Paid", value: t.PAID ?? 0 },
+        ]
+      : [{ label: "Sign-ups", value: t.LEAD ?? 0 }]),
   ];
   const maxDaily = Math.max(1, ...(funnel?.daily ?? []).map((d) => Math.max(d.COMMENT, d.DM_SENT)));
 
@@ -148,8 +153,14 @@ export default function OverviewTab() {
                 <th className="py-1.5 pr-3 font-medium">Comments</th>
                 <th className="py-1.5 pr-3 font-medium">DMs</th>
                 <th className="py-1.5 pr-3 font-medium">Clicks</th>
-                <th className="py-1.5 pr-3 font-medium">Paid</th>
-                <th className="py-1.5 font-medium">Revenue</th>
+                {storeOn ? (
+                  <>
+                    <th className="py-1.5 pr-3 font-medium">Paid</th>
+                    <th className="py-1.5 font-medium">Revenue</th>
+                  </>
+                ) : (
+                  <th className="py-1.5 font-medium">Sign-ups</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800 text-zinc-200">
@@ -161,10 +172,18 @@ export default function OverviewTab() {
                   <td className="py-1.5 pr-3">
                     {c.LINK_CLICK} <span className="text-zinc-500">({pct(c.LINK_CLICK, c.DM_SENT)})</span>
                   </td>
-                  <td className="py-1.5 pr-3">
-                    {c.PAID} <span className="text-zinc-500">({pct(c.PAID, c.LINK_CLICK)})</span>
-                  </td>
-                  <td className="py-1.5">{rupees(c.revenue_paise)}</td>
+                  {storeOn ? (
+                    <>
+                      <td className="py-1.5 pr-3">
+                        {c.PAID} <span className="text-zinc-500">({pct(c.PAID, c.LINK_CLICK)})</span>
+                      </td>
+                      <td className="py-1.5">{rupees(c.revenue_paise)}</td>
+                    </>
+                  ) : (
+                    <td className="py-1.5">
+                      {c.LEAD ?? 0} <span className="text-zinc-500">({pct(c.LEAD ?? 0, c.LINK_CLICK)})</span>
+                    </td>
+                  )}
                 </tr>
               ))}
               {(funnel?.campaigns ?? []).length === 0 && (

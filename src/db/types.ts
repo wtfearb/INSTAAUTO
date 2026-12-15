@@ -220,6 +220,7 @@ export type FunnelEventKind =
   | "DM_SENT"
   | "FOLLOWUP_SENT"
   | "LINK_CLICK"
+  | "LEAD"
   | "CHECKOUT_STARTED"
   | "PAID"
   | "PAYMENT_FAILED";

@@ -188,6 +188,43 @@ async function main() {
   const spoof = await post(`/api/client/start`, { ...form, email: "spoof@example.com" }, { "X-Forwarded-For": "1.2.3.4, 203.0.113.9" });
   check("faking an address in front doesn't get around the limit", spoof.status === 429, spoof.status);
 
+  console.log("Sign-up credited to the DM that brought it");
+  const own = await admin(`/api/rules`, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Own funnel",
+      media_id: "post_own",
+      trigger_keyword: "auto",
+      match_type: "CONTAINS",
+      dm_text: "Hi {name}, here's how INSTAAUTO works: {link}",
+      destination_url: `${APP}/start`.replace("http://", "https://"),
+      auto_send: true,
+      public_reply_variants: [],
+    }),
+  });
+  check("campaign to our own page saved", own.status === 201, own.json);
+  await webhook(commentEvent("w9", "auto please", { id: "uw9", username: "meera" }, "post_own"));
+  const ownText = await dmFor("w9");
+  const ownLink = /https?:\/\/\S+\/l\/[A-Za-z0-9_-]+/.exec(ownText)?.[0];
+  const click = ownLink ? await fetch(ownLink, { redirect: "manual" }) : null;
+  const linkCookie = (click?.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  check("link leaves its cookie", /^ia_link=/.test(linkCookie), linkCookie);
+  const lead = await post(`/api/client/start`, { ...form, email: "meera@example.com", instagram_handle: "meera_makes" }, { Cookie: linkCookie });
+  check("sign-up from the DM accepted", lead.json?.ok === true, lead.json);
+  const leadRow = (await db.query(`SELECT source_link_token FROM clients WHERE email = 'meera@example.com'`)).rows[0];
+  check("sign-up remembers the DM link", Boolean(leadRow?.source_link_token) && linkCookie.endsWith(leadRow.source_link_token), leadRow);
+  const forged = await post(`/api/client/start`, { ...form, email: "forged@example.com" }, { Cookie: "ia_link=notARealToken123" });
+  const forgedRow = (await db.query(`SELECT source_link_token FROM clients WHERE email = 'forged@example.com'`)).rows[0];
+  check("a made-up link is not credited", forged.json?.ok === true && forgedRow && !forgedRow.source_link_token, forgedRow);
+  const funnel = await admin(`/api/admin/funnel?days=1`);
+  check("funnel counts 1 sign-up", funnel.json?.totals?.LEAD === 1, funnel.json?.totals);
+  const ownCampaign = (funnel.json?.campaigns ?? []).find((c: any) => c.name === "Own funnel");
+  check("sign-up credited to the campaign", ownCampaign?.LEAD === 1 && ownCampaign?.LINK_CLICK === 1, ownCampaign);
+  const listed = await admin(`/api/admin/clients`);
+  const meera = listed.json?.clients?.find((x: any) => x.email === "meera@example.com");
+  check("admin sees where the sign-up came from", meera?.source?.username === "meera" && meera?.source?.rule_name === "Own funnel", meera?.source);
+  check("admin list doesn't expose the link token", !JSON.stringify(listed.json).includes(leadRow?.source_link_token ?? "zzz"));
+
   console.log("Sign-in by email code");
   const unknown = await post(`/api/client/code`, { email: "nobody@example.com" });
   check("unknown email gets the same answer", unknown.status === 200 && unknown.json?.ok === true, unknown.json);

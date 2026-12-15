@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { query, withTransaction } from "@/db/client";
 import { env } from "@/lib/config";
 import { hmacHex, timingSafeEqualStr } from "@/lib/crypto";
+import { logFunnelEvent } from "@/lib/funnel";
 import { sendMail } from "@/lib/mailer";
 
 /** The client site (PRD section "The client site: steps, price and progress", G1 to G6). */
@@ -27,6 +28,7 @@ export interface ClientRow {
   next_bill_on: string | null;
   status: ClientStatus;
   tenant_id: string | null;
+  source_link_token: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -85,6 +87,8 @@ export interface StartRequest {
   sells: string;
   busiestPostComments: number | null;
   destination: string | null;
+  /** Token of the DM link that brought them, from the link cookie; checked against tracked_links. */
+  sourceLinkToken?: string | null;
 }
 
 /**
@@ -113,6 +117,17 @@ export async function createStartRequest(r: StartRequest): Promise<{ created: bo
     );
     const id = ins.rows[0]?.id;
     if (!id) return false;
+    if (r.sourceLinkToken) {
+      const link = await db.query<{ tenant_id: string; rule_id: string | null; token: string }>(
+        `SELECT tenant_id, rule_id, token FROM tracked_links WHERE token = $1`,
+        [r.sourceLinkToken]
+      );
+      const l = link.rows[0];
+      if (l) {
+        await db.query(`UPDATE clients SET source_link_token = $2 WHERE id = $1`, [id, l.token]);
+        await logFunnelEvent({ tenantId: l.tenant_id, kind: "LEAD", ruleId: l.rule_id, linkToken: l.token }, db);
+      }
+    }
     await db.query(
       `INSERT INTO client_setup_steps (client_id, step, status)
        SELECT $1, s, CASE WHEN s = 1 THEN 'WAITING_ON_US' ELSE 'NOT_STARTED' END

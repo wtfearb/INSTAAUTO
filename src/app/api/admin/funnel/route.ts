@@ -6,7 +6,7 @@ import { int } from "@/lib/validate";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const KINDS = ["COMMENT", "DM_SENT", "FOLLOWUP_SENT", "LINK_CLICK", "CHECKOUT_STARTED", "PAID", "PAYMENT_FAILED"];
+const KINDS = ["COMMENT", "DM_SENT", "FOLLOWUP_SENT", "LINK_CLICK", "LEAD", "CHECKOUT_STARTED", "PAID", "PAYMENT_FAILED"];
 
 /**
  * Funnel numbers for the dashboard: comments -> DMs -> link clicks -> checkouts -> paid,
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
       query<{ day: string; kind: string; n: number }>(
         `SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, kind, COUNT(*)::int AS n
          FROM funnel_events
-         WHERE tenant_id = $1 AND created_at >= $2 AND kind IN ('COMMENT', 'DM_SENT', 'LINK_CLICK', 'PAID')
+         WHERE tenant_id = $1 AND created_at >= $2 AND kind IN ('COMMENT', 'DM_SENT', 'LINK_CLICK', 'LEAD', 'PAID')
          GROUP BY 1, 2 ORDER BY 1`,
         [tenant.id, since]
       ),
@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
 
     const byRule = new Map<string, Record<string, number>>();
     const row = (id: string) => {
-      if (!byRule.has(id)) byRule.set(id, { COMMENT: 0, DM_SENT: 0, LINK_CLICK: 0, CHECKOUT_STARTED: 0, PAID: 0, revenue_paise: 0 });
+      if (!byRule.has(id)) byRule.set(id, { COMMENT: 0, DM_SENT: 0, LINK_CLICK: 0, LEAD: 0, CHECKOUT_STARTED: 0, PAID: 0, revenue_paise: 0 });
       return byRule.get(id)!;
     };
     for (const r of ruleComments.rows) row(r.rule_id).COMMENT = r.n;
@@ -76,7 +76,7 @@ export async function GET(req: NextRequest) {
 
     const dailyMap = new Map<string, Record<string, number>>();
     for (const r of daily.rows) {
-      if (!dailyMap.has(r.day)) dailyMap.set(r.day, { COMMENT: 0, DM_SENT: 0, LINK_CLICK: 0, PAID: 0 });
+      if (!dailyMap.has(r.day)) dailyMap.set(r.day, { COMMENT: 0, DM_SENT: 0, LINK_CLICK: 0, LEAD: 0, PAID: 0 });
       dailyMap.get(r.day)![r.kind] = r.n;
     }
 

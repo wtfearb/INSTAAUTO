@@ -26,6 +26,7 @@ interface Client {
   status: string;
   tenant_id: string | null;
   created_at: string;
+  source: { username: string | null; rule_name: string | null; media_id: string | null } | null;
   steps: Step[];
 }
 interface Tenant {
@@ -105,6 +106,11 @@ export default function ClientsTab() {
               {c.busiest_post_comments ? ` · about ${c.busiest_post_comments} comments on a busy post` : ""} · asked {timeAgo(c.created_at)}
             </p>
             {c.destination && <p className="mt-1 text-xs text-zinc-400">Buyers go to {c.destination}</p>}
+            <p className="mt-1 text-xs text-zinc-400">
+              {c.source
+                ? `Came from an Instagram DM${c.source.username ? ` to @${c.source.username}` : ""}${c.source.rule_name ? `, campaign ${c.source.rule_name}` : ""}${c.source.media_id ? `, post ${c.source.media_id}` : ""}`
+                : "Came directly, not from a DM link"}
+            </p>
             {open === c.id && (
               <div className="mt-4 space-y-4">
                 <ClientSettings client={c} tenants={tenants} onSave={(b) => patchClient(c.id, b)} />

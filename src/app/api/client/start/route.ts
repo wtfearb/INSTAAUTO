@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { allow, createStartRequest } from "@/lib/clients";
 import { clientIp } from "@/lib/client-ip";
+import { cleanToken } from "@/lib/store";
 import { destination, email, errorResponse, InputError, int, str } from "@/lib/validate";
 
 export const runtime = "nodejs";
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
       sells: str(b.sells, "What you sell", { required: true, max: 200 })!,
       busiestPostComments: int(b.busiest_post_comments, "Comments on your busiest post", 0, 1_000_000),
       destination: destination(b.destination, "Where buyers should go"),
+      sourceLinkToken: cleanToken(req.cookies.get("ia_link")?.value),
     });
     return NextResponse.json({ ok: true });
   } catch (err) {
