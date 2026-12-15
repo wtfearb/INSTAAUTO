@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import CampaignsTab from "./CampaignsTab";
+import ClientsTab from "./ClientsTab";
 import CommentsTab from "./CommentsTab";
 import OrdersTab from "./OrdersTab";
 import OverviewTab from "./OverviewTab";
@@ -19,18 +20,21 @@ const TABS = [
   { key: "comments", label: "Comments" },
   { key: "orders", label: "Orders" },
   { key: "queue", label: "Queue" },
+  { key: "clients", label: "Clients" },
   { key: "settings", label: "Settings" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
+const STORE_TABS: TabKey[] = ["products", "orders"];
 
-export default function AdminApp({ notice }: { notice: string | null }) {
+export default function AdminApp({ notice, storeOn }: { notice: string | null; storeOn: boolean }) {
+  const tabs = TABS.filter((t) => storeOn || !STORE_TABS.includes(t.key));
   const [tab, setTab] = useState<TabKey>("overview");
   const [account, setAccount] = useState<{ username: string; tokenStatus: string } | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
     const fromHash = window.location.hash.replace("#", "") as TabKey;
-    if (TABS.some((t) => t.key === fromHash)) setTab(fromHash);
+    if (tabs.some((t) => t.key === fromHash)) setTab(fromHash);
     api<{ account: { username: string }; token: { status: string } }>(`/api/admin/health`)
       .then((h) => {
         setAccount({ username: h.account.username, tokenStatus: h.token.status });
@@ -55,7 +59,7 @@ export default function AdminApp({ notice }: { notice: string | null }) {
         </p>
       )}
       <nav className="flex flex-wrap gap-1 border-b border-zinc-800">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.key}
             onClick={() => go(t.key)}
@@ -69,11 +73,12 @@ export default function AdminApp({ notice }: { notice: string | null }) {
       </nav>
       {tab === "overview" && <OverviewTab />}
       {tab === "posts" && <PostsTab />}
-      {tab === "products" && <ProductsTab />}
-      {tab === "campaigns" && <CampaignsTab />}
+      {storeOn && tab === "products" && <ProductsTab />}
+      {tab === "campaigns" && <CampaignsTab storeOn={storeOn} />}
       {tab === "comments" && <CommentsTab />}
-      {tab === "orders" && <OrdersTab />}
+      {storeOn && tab === "orders" && <OrdersTab />}
       {tab === "queue" && <QueueTab />}
+      {tab === "clients" && <ClientsTab />}
       {tab === "settings" && <SettingsTab account={account} />}
     </div>
   );

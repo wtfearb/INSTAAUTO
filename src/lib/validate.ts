@@ -69,3 +69,47 @@ export function errorResponse(err: unknown): { status: number; body: { ok: false
   const msg = err instanceof Error ? err.message : "Unexpected error";
   return { status: 500, body: { ok: false, error: msg } };
 }
+
+/**
+ * Where a DM sends buyers when there is no store: the seller's website (https) or a WhatsApp
+ * number, which becomes a wa.me link. Anything else is refused so a DM can never carry a
+ * javascript:, data: or plain-http link.
+ */
+export function destination(v: unknown, field: string): string | null {
+  const s = str(v, field, { max: 500 });
+  if (!s) return null;
+  if (/^\+?[\d\s()-]{8,20}$/.test(s)) {
+    const digits = s.replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 15) {
+      throw new InputError(`${field}: a WhatsApp number needs its country code, like 91 98765 43210`);
+    }
+    return `https://wa.me/${digits}`;
+  }
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new InputError(`${field} must be a website link starting with https://, or a WhatsApp number`);
+  }
+  if (u.protocol !== "https:") throw new InputError(`${field} must start with https://`);
+  if (u.username || u.password) throw new InputError(`${field} must not contain a username or password`);
+  return u.toString();
+}
+
+/** Re-checks a stored destination before redirecting to it. */
+export function safeDestination(v: string | null | undefined): string | null {
+  if (!v) return null;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== "https:" || u.username || u.password) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function email(v: unknown, field: string): string {
+  const s = str(v, field, { required: true, max: 200 })!.toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s)) throw new InputError(`${field} doesn't look like an email address`);
+  return s;
+}

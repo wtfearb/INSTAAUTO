@@ -6,7 +6,7 @@ import type {
   ConversationRow,
   TenantRow,
 } from "@/db/types";
-import { createTrackedLink, linkUrl, logFunnelEvent, renderMessage } from "@/lib/funnel";
+import { createRuleLink, linkUrl, logFunnelEvent, renderMessage } from "@/lib/funnel";
 import { evaluateRules, pickPublicReplyVariant } from "@/lib/rule-engine";
 import { getSettings, isAllowedAccount } from "@/lib/tenant";
 
@@ -98,20 +98,11 @@ export async function enqueueFirstDm(
   rule: AutomationRuleRow,
   opts: { publicReply: boolean }
 ): Promise<number> {
-  let linkToken: string | null = null;
-  if (rule.product_id) {
-    linkToken = await createTrackedLink(
-      {
-        tenantId: tenant.id,
-        productId: rule.product_id,
-        ruleId: rule.id,
-        commentId: comment.commentId,
-        igsid: comment.igsid,
-        username: comment.username,
-      },
-      client
-    );
-  }
+  const linkToken = await createRuleLink(
+    rule,
+    { tenantId: tenant.id, commentId: comment.commentId, igsid: comment.igsid, username: comment.username },
+    client
+  );
 
   const text = renderMessage(
     rule.dm_text,
@@ -384,16 +375,10 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
         }
 
         let linkToken = conv.last_rule_id === rule.id ? conv.last_link_token : null;
-        if (!linkToken && rule.product_id) {
-          linkToken = await createTrackedLink(
-            {
-              tenantId: tenant.id,
-              productId: rule.product_id,
-              ruleId: rule.id,
-              commentId: null,
-              igsid: input.senderIgsid,
-              username: conv.ig_username,
-            },
+        if (!linkToken) {
+          linkToken = await createRuleLink(
+            rule,
+            { tenantId: tenant.id, commentId: null, igsid: input.senderIgsid, username: conv.ig_username },
             client
           );
         }
@@ -444,20 +429,11 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
       return { status: "no_rule_matched", jobsCreated: 0 };
     }
 
-    let linkToken: string | null = null;
-    if (match.rule.product_id) {
-      linkToken = await createTrackedLink(
-        {
-          tenantId: tenant.id,
-          productId: match.rule.product_id,
-          ruleId: match.rule.id,
-          commentId: null,
-          igsid: input.senderIgsid,
-          username: conv.ig_username,
-        },
-        client
-      );
-    }
+    const linkToken = await createRuleLink(
+      match.rule,
+      { tenantId: tenant.id, commentId: null, igsid: input.senderIgsid, username: conv.ig_username },
+      client
+    );
     await client.query(
       `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
        VALUES ($1, $2, 'DM_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,

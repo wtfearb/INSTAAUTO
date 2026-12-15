@@ -11,7 +11,7 @@ export default function StoreShell({ settings, children }: { settings: TenantSet
     <div className="min-h-screen bg-zinc-50 text-zinc-900" style={{ ["--accent" as string]: accent }}>
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <Link href="/" className="flex items-center gap-2">
+          <Link href="/shop" className="flex items-center gap-2">
             {settings?.logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={settings.logo_url} alt="" className="h-8 w-8 rounded-full object-cover" />

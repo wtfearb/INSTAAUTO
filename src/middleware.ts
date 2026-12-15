@@ -29,8 +29,27 @@ export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
+/** Store routes (PRD D34: off until Phase 4). They answer 404 unless STORE_ENABLED=1. */
+const STORE_PREFIXES = [
+  "/shop",
+  "/p",
+  "/checkout",
+  "/order",
+  "/api/checkout",
+  "/api/payments",
+  "/api/admin/products",
+  "/api/admin/orders",
+];
+
+export function isStorePath(pathname: string): boolean {
+  return STORE_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  if (isStorePath(pathname) && process.env.STORE_ENABLED !== "1") {
+    return new NextResponse("Not found", { status: 404 });
+  }
   if (!isProtectedPath(pathname)) {
     return NextResponse.next();
   }
@@ -65,6 +84,12 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
+    "/shop",
+    "/p/:path*",
+    "/checkout/:path*",
+    "/order/:path*",
+    "/api/checkout/:path*",
+    "/api/payments/:path*",
     "/admin",
     "/admin/:path*",
     "/api/admin/:path*",

@@ -35,6 +35,7 @@ export interface AutomationRuleRow {
   name: string;
   followup_text: string | null;
   product_id: string | null;
+  destination_url: string | null;
   auto_send: boolean;
   once_per_user: boolean;
   max_per_hour: number | null;

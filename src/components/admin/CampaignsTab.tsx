@@ -26,6 +26,7 @@ interface FormState {
   followup_text: string;
   public_replies: string;
   product_id: string;
+  destination_url: string;
   auto_send: boolean;
   once_per_user: boolean;
   max_per_hour: string;
@@ -45,6 +46,7 @@ const EMPTY: FormState = {
   followup_text: "",
   public_replies: "Sent you a DM!\nCheck your inbox 📩",
   product_id: "",
+  destination_url: "",
   auto_send: true,
   once_per_user: true,
   max_per_hour: "",
@@ -72,6 +74,7 @@ function fromRule(r: AutomationRuleRow): FormState {
     followup_text: r.followup_text ?? "",
     public_replies: (r.public_reply_variants ?? []).join("\n"),
     product_id: r.product_id ?? "",
+    destination_url: r.destination_url ?? "",
     auto_send: r.auto_send,
     once_per_user: r.once_per_user,
     max_per_hour: r.max_per_hour ? String(r.max_per_hour) : "",
@@ -81,7 +84,7 @@ function fromRule(r: AutomationRuleRow): FormState {
   };
 }
 
-export default function CampaignsTab() {
+export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
   const [rules, setRules] = useState<AutomationRuleRow[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -123,7 +126,8 @@ export default function CampaignsTab() {
       quick_reply_label: form.quick_reply_label || null,
       followup_text: form.followup_text || null,
       public_reply_variants: form.public_replies.split("\n").map((s) => s.trim()).filter(Boolean),
-      product_id: form.product_id || null,
+      product_id: storeOn ? form.product_id || null : null,
+      destination_url: form.destination_url || null,
       auto_send: form.auto_send,
       once_per_user: form.once_per_user,
       max_per_hour: form.max_per_hour ? Number(form.max_per_hour) : null,
@@ -205,11 +209,15 @@ export default function CampaignsTab() {
               </Field>
             )}
             <div className="md:col-span-2">
-              <Field label="First DM" hint="{name} is their username. {link} is the tracked product link; it's added at the end if you leave it out.">
+              <Field label="First DM" hint="{name} is their username. {link} is the tracked link to where buyers go; it's added at the end if you leave it out.">
                 <textarea rows={3} className={inputCls} value={form.dm_text} onChange={(e) => set("dm_text", e.target.value)} />
               </Field>
             </div>
-            <Field label="Product to link" hint={products.length ? undefined : "Add products in the Products tab."}>
+            <Field label="Where buyers go" hint="Your website page, or a WhatsApp number like 919876543210. The DM link opens it, and clicks are counted.">
+              <input className={inputCls} value={form.destination_url} onChange={(e) => set("destination_url", e.target.value)} placeholder="https://yourshop.in/hampers or 919876543210" />
+            </Field>
+            {storeOn && (
+            <Field label="Product to link" hint={products.length ? "A product link is used instead of the page above." : "Add products in the Products tab."}>
               <select className={inputCls} value={form.product_id} onChange={(e) => set("product_id", e.target.value)}>
                 <option value="">No product link</option>
                 {products.map((p) => (
@@ -219,6 +227,7 @@ export default function CampaignsTab() {
                 ))}
               </select>
             </Field>
+            )}
             <Field label="Button label (optional)" hint="Up to 20 characters. Needed if you add a follow-up.">
               <input className={inputCls} maxLength={20} value={form.quick_reply_label} onChange={(e) => set("quick_reply_label", e.target.value)} placeholder="Send details" />
             </Field>
@@ -276,7 +285,7 @@ export default function CampaignsTab() {
                   <p className="text-xs text-zinc-400">
                     {r.match_type === "ANY" ? "Any comment" : `${r.match_type.toLowerCase().replace("_", " ")} "${r.trigger_keyword}"`} on{" "}
                     {postLabel(r.media_id)}
-                    {r.product_id ? " · with product link" : ""}
+                    {r.product_id ? " · with product link" : r.destination_url ? " · with link" : ""}
                     {r.followup_text ? " · with follow-up" : ""}
                   </p>
                   <p className="text-xs text-zinc-500">{shortText(r.dm_text, 100)}</p>

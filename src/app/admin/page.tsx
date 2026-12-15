@@ -1,4 +1,5 @@
 import AdminApp from "@/components/admin/AdminApp";
+import { storeEnabled } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -17,5 +18,5 @@ export default async function AdminPage({
     : connected
       ? `Connected${username ? ` as @${username.slice(0, 60)}` : ""}.`
       : null;
-  return <AdminApp notice={notice} />;
+  return <AdminApp notice={notice} storeOn={storeEnabled()} />;
 }

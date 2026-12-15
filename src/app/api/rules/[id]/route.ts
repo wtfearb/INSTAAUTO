@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
 import { getPrimaryTenant } from "@/lib/tenant";
-import { bool, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
+import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,6 +25,7 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   quick_reply_label: (v) => str(v, "quick_reply_label", { max: 20 }),
   media_id: (v) => str(v, "media_id", { max: 64 }),
   product_id: (v) => uuidOrNull(v, "product_id"),
+  destination_url: (v) => destination(v, "Where buyers go"),
   max_per_hour: (v) => int(v, "max_per_hour", 1, 750),
   starts_at: (v) => isoDate(v, "starts_at"),
   ends_at: (v) => isoDate(v, "ends_at"),

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { AutomationRuleRow, MatchType } from "@/db/types";
 import { getPrimaryTenant } from "@/lib/tenant";
-import { bool, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
+import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,8 +56,8 @@ export async function POST(req: NextRequest) {
       `INSERT INTO automation_rules (
          tenant_id, name, media_id, trigger_keyword, match_type, dm_text, followup_text,
          quick_reply_label, public_reply_variants, product_id, auto_send, once_per_user,
-         max_per_hour, starts_at, ends_at, is_active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16)
+         max_per_hour, starts_at, ends_at, is_active, destination_url)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17)
        RETURNING *`,
       [
         tenant.id,
@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
         isoDate(b.starts_at, "starts_at"),
         isoDate(b.ends_at, "ends_at"),
         bool(b.is_active, "is_active") ?? true,
+        destination(b.destination_url, "Where buyers go"),
       ]
     );
     return NextResponse.json({ ok: true, rule: res.rows[0] }, { status: 201 });

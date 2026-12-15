@@ -78,3 +78,37 @@ export function cashfreeApiBase(): string {
 }
 
 export { env };
+
+/** PRD D34: the store (products, checkout, orders, payments) is off until Phase 4. */
+export function storeEnabled(): boolean {
+  return env("STORE_ENABLED") === "1";
+}
+
+/** How mail is sent. "log" writes to the email_outbox table and is refused in production. */
+export function mailMode(): "log" | "ses" {
+  const v = (env("MAIL_MODE") ?? "log").toLowerCase();
+  if (v === "ses") return "ses";
+  if (v !== "log") throw new Error(`Unsupported MAIL_MODE: ${v}`);
+  if (process.env.NODE_ENV === "production" && env("ALLOW_LOG_MAIL") !== "1") {
+    throw new Error("MAIL_MODE=log is refused in production; set ses");
+  }
+  return "log";
+}
+
+/** Where a client's help button goes: your WhatsApp number, digits only with country code. */
+export function supportWhatsapp(): string | null {
+  const d = (env("SUPPORT_WHATSAPP") ?? "").replace(/\D/g, "");
+  return d.length >= 10 && d.length <= 15 ? d : null;
+}
+
+/**
+ * Prices shown on the public page and the client home. Unset means "agreed on a call", which is
+ * the default until prices are settled (PRD D36).
+ */
+export function listedPrices(): { monthlyInr: number | null; setupInr: number | null } {
+  const n = (name: string) => {
+    const v = Number(env(name));
+    return Number.isInteger(v) && v > 0 ? v : null;
+  };
+  return { monthlyInr: n("PRICE_MONTHLY_INR"), setupInr: n("PRICE_SETUP_INR") };
+}

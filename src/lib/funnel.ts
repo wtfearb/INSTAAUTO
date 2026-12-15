@@ -1,7 +1,8 @@
 import type { PoolClient } from "pg";
 import { query } from "@/db/client";
 import type { FunnelEventKind } from "@/db/types";
-import { publicBaseUrl } from "@/lib/config";
+import { publicBaseUrl, storeEnabled } from "@/lib/config";
+import { safeDestination } from "@/lib/validate";
 import { randomId } from "@/lib/crypto";
 
 type Q = Pick<PoolClient, "query">;
@@ -37,7 +38,8 @@ export async function logFunnelEvent(
 export async function createTrackedLink(
   l: {
     tenantId: string;
-    productId: string;
+    productId: string | null;
+    destinationUrl?: string | null;
     ruleId: string | null;
     commentId: string | null;
     igsid: string | null;
@@ -48,17 +50,43 @@ export async function createTrackedLink(
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const token = randomId(8);
     const res = await db.query(
-      `INSERT INTO tracked_links (tenant_id, token, product_id, rule_id, comment_id, igsid, username)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO tracked_links (tenant_id, token, product_id, destination_url, rule_id, comment_id, igsid, username)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (token) DO NOTHING
        RETURNING token`,
-      [l.tenantId, token, l.productId, l.ruleId, l.commentId, l.igsid, l.username]
+      [l.tenantId, token, l.productId, l.destinationUrl ?? null, l.ruleId, l.commentId, l.igsid, l.username]
     );
     if (res.rows.length > 0) {
       return token;
     }
   }
   throw new Error("Could not allocate a unique link token");
+}
+
+/**
+ * The tracked link a campaign's DM carries, or null when the campaign links nowhere. With the
+ * store on, a product wins; otherwise the seller's own website or WhatsApp (PRD D34).
+ */
+export async function createRuleLink(
+  rule: { id: string; product_id: string | null; destination_url?: string | null },
+  who: { tenantId: string; commentId: string | null; igsid: string | null; username: string | null },
+  db: Q = defaultDb
+): Promise<string | null> {
+  const productId = storeEnabled() ? rule.product_id : null;
+  const destinationUrl = productId ? null : safeDestination(rule.destination_url);
+  if (!productId && !destinationUrl) return null;
+  return createTrackedLink(
+    {
+      tenantId: who.tenantId,
+      productId,
+      destinationUrl,
+      ruleId: rule.id,
+      commentId: who.commentId,
+      igsid: who.igsid,
+      username: who.username,
+    },
+    db
+  );
 }
 
 export function linkUrl(token: string): string {
