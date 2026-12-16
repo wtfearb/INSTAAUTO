@@ -14,7 +14,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-export default function StartForm() {
+export default function StartForm({ whatsapp }: { whatsapp?: string | null }) {
   const [state, setState] = useState<"idle" | "sending" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -39,12 +39,30 @@ export default function StartForm() {
 
   if (state === "done") {
     return (
-      <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+      <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
         <p className="font-semibold">Thanks, we have your request.</p>
         <p className="text-sm text-zinc-700">
-          We reply within one working day to set up a short call. After that you can sign in with your email to follow
-          every setup step.
+          We have emailed you a confirmation. If it is not in your inbox in a few minutes, please check spam.
         </p>
+        <p className="text-sm text-zinc-700">
+          We reply within one working day to set up a short call. You can sign in with the same email any time to
+          follow every setup step.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <a href="/account/sign-in" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white">
+            Sign in to follow your setup
+          </a>
+          {whatsapp && (
+            <a
+              href={`https://wa.me/${whatsapp}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg border border-emerald-600 px-4 py-2 text-sm font-medium text-emerald-700"
+            >
+              Message us on WhatsApp
+            </a>
+          )}
+        </div>
       </div>
     );
   }

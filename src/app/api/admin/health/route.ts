@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/db/client";
 import { fail, requireTenant } from "@/lib/admin";
-import { paymentGateway, publicBaseUrl, usesInstagramLogin } from "@/lib/config";
+import { env, mailMode, paymentGateway, publicBaseUrl, storeEnabled, usesInstagramLogin } from "@/lib/config";
 import { decryptToken } from "@/lib/crypto";
 import { getSubscribedFields } from "@/lib/meta-api";
 import { getSettings } from "@/lib/tenant";
@@ -70,12 +70,25 @@ export async function GET() {
       warnings.push(`${review.rows[0]!.n} messages need a look in the queue (they may or may not have gone out).`);
     }
     if (settings.paused) warnings.push("Sending is paused.");
-
-    let gateway: string | null = null;
     try {
-      gateway = paymentGateway();
+      const mode = mailMode();
+      if (mode === "ses") warnings.push("MAIL_MODE=ses is not connected yet, so no email goes out. Use resend.");
+      if (mode === "log") {
+        warnings.push("Emails are not being sent: sign-in codes and request alerts are only saved in the database.");
+      }
     } catch (err) {
-      warnings.push(err instanceof Error ? err.message : "Payment gateway is not configured");
+      warnings.push(err instanceof Error ? err.message : "Email is not configured");
+    }
+    if (!env("OWNER_EMAIL")) warnings.push("OWNER_EMAIL is not set, so you get no email when someone asks to get started.");
+
+    // Payments only matter when the store is on; with it off there is nothing to warn about.
+    let gateway: string | null = null;
+    if (storeEnabled()) {
+      try {
+        gateway = paymentGateway();
+      } catch (err) {
+        warnings.push(err instanceof Error ? err.message : "Payment gateway is not configured");
+      }
     }
     const baseUrl = process.env.PUBLIC_BASE_URL?.trim() ? publicBaseUrl() : null;
     if (!baseUrl) {

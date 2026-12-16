@@ -1,5 +1,6 @@
 import SiteShell from "@/components/site/SiteShell";
 import StartForm from "@/components/site/StartForm";
+import { supportWhatsapp } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export default function StartPage() {
       <div className="space-y-4">
         <h1 className="text-xl font-semibold">Ask to get started</h1>
         <p className="text-sm text-zinc-600">Takes about 2 minutes. We reply within one working day.</p>
-        <StartForm />
+        <StartForm whatsapp={supportWhatsapp()} />
       </div>
     </SiteShell>
   );

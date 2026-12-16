@@ -8,6 +8,9 @@
  *   POST /__reset           -> clear sent log and fixtures
  *   POST /__media           -> body {media:[...], comments:{[mediaId]:[...]}}
  *   POST /__fail            -> body {mode:"rate"|"500"|"hang"|"none", times:n}
+ *   POST /emails            -> Resend stand-in (RESEND_API_BASE=http://127.0.0.1:4010)
+ *   GET  /__mails           -> every email "sent" through it, with the idempotency key
+ *   POST /__mailfail        -> body {times:n}: refuse the next n emails with 500
  */
 import http from "node:http";
 
@@ -17,6 +20,8 @@ let media: Json[] = [];
 let comments: Record<string, Json[]> = {};
 let failMode = "none";
 let failTimes = 0;
+const mails: Json[] = [];
+let mailFailTimes = 0;
 const repliedComments = new Set<string>();
 
 function send(res: http.ServerResponse, status: number, body: unknown) {
@@ -39,12 +44,32 @@ const server = http.createServer(async (req, res) => {
   if (path === "/__sent") return send(res, 200, { sent });
   if (path === "/__reset") {
     sent.length = 0; media = []; comments = {}; failMode = "none"; failTimes = 0; repliedComments.clear();
+    mails.length = 0; mailFailTimes = 0;
     return send(res, 200, { ok: true });
   }
   if (path === "/__media") {
     media = (body.media as Json[]) ?? [];
     comments = (body.comments as Record<string, Json[]>) ?? {};
     return send(res, 200, { ok: true });
+  }
+  if (path === "/__mails") return send(res, 200, { mails });
+  if (path === "/__mailfail") {
+    mailFailTimes = Number(body.times ?? 1);
+    return send(res, 200, { ok: true });
+  }
+  if (path === "/emails" && req.method === "POST") {
+    if (mailFailTimes > 0) {
+      mailFailTimes -= 1;
+      return send(res, 500, { name: "internal_server_error", message: "stub refused" });
+    }
+    const auth = String(req.headers.authorization ?? "");
+    if (!auth.startsWith("Bearer re_")) return send(res, 401, { name: "missing_api_key", message: "bad key" });
+    const key = req.headers["idempotency-key"];
+    const dup = key ? mails.find((m) => m.idempotencyKey === key) : undefined;
+    if (dup) return send(res, 200, { id: dup.id });
+    const id = `stub_mail_${mails.length + 1}`;
+    mails.push({ id, idempotencyKey: key ?? null, ...body });
+    return send(res, 200, { id });
   }
   if (path === "/__fail") {
     failMode = String(body.mode ?? "none");
@@ -114,6 +139,13 @@ const server = http.createServer(async (req, res) => {
   }
   m = path.match(/^\/([^/]+)\/subscribed_apps$/);
   if (m) return send(res, 200, { data: [{ subscribed_fields: ["comments", "messages"] }] });
+  // Meta login (Facebook Login for Business): code exchange and the assigned Instagram account.
+  if (path === "/oauth/access_token") {
+    return send(res, 200, { access_token: "stub_user_token", expires_in: 5184000 });
+  }
+  if (path === "/me/assigned_instagram_accounts") {
+    return send(res, 200, { data: [{ id: process.env.IG_ACCOUNT_ID ?? "17841400000000000", username: "stub_shop" }] });
+  }
   if (path === "/refresh_access_token") {
     return send(res, 200, { access_token: "refreshed_token", expires_in: 5184000 });
   }

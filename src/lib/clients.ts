@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { PoolClient } from "pg";
 import { query, withTransaction } from "@/db/client";
-import { env } from "@/lib/config";
+import { env, publicBaseUrl, supportWhatsapp } from "@/lib/config";
 import { hmacHex, timingSafeEqualStr } from "@/lib/crypto";
 import { logFunnelEvent } from "@/lib/funnel";
 import { sendMail } from "@/lib/mailer";
@@ -96,7 +96,7 @@ export interface StartRequest {
  * nothing and looks the same to the sender, so the form never reveals who is a client.
  */
 export async function createStartRequest(r: StartRequest): Promise<{ created: boolean }> {
-  const created = await withTransaction(async (db: PoolClient) => {
+  const createdId = await withTransaction(async (db: PoolClient): Promise<string | null> => {
     const ins = await db.query<{ id: string }>(
       `INSERT INTO clients (business_name, contact_name, email, phone, instagram_handle, sells,
          busiest_post_comments, destination, price_note)
@@ -116,7 +116,7 @@ export async function createStartRequest(r: StartRequest): Promise<{ created: bo
       ]
     );
     const id = ins.rows[0]?.id;
-    if (!id) return false;
+    if (!id) return null;
     if (r.sourceLinkToken) {
       const link = await db.query<{ tenant_id: string; rule_id: string | null; token: string }>(
         `SELECT tenant_id, rule_id, token FROM tracked_links WHERE token = $1`,
@@ -134,28 +134,78 @@ export async function createStartRequest(r: StartRequest): Promise<{ created: bo
        FROM generate_series(1, 7) AS s`,
       [id]
     );
-    return true;
+    return id;
   });
+  const created = createdId !== null;
 
-  if (created) {
-    const owner = env("OWNER_EMAIL");
-    if (owner) {
-      await sendMail({
-        to: owner,
-        subject: `New start request: ${r.businessName}`,
-        text: [
-          `${r.contactName} (@${r.instagramHandle}) asked to start.`,
-          `Sells: ${r.sells}`,
-          `Busiest post: ${r.busiestPostComments ?? "not given"} comments`,
-          `Buyers should go to: ${r.destination ?? "not given"}`,
-          `Email: ${r.email}${r.phone ? `, phone ${r.phone}` : ""}`,
-          "",
-          "Reply within one working day. Open Clients in the admin to move their steps along.",
-        ].join("\n"),
-      }).catch((err) => console.error("start request mail failed:", err));
-    }
+  if (createdId) {
+    await notifyStartRequest(createdId, r);
   }
   return { created };
+}
+
+/**
+ * Emails after a start request: an alert to you (OWNER_EMAIL) and a confirmation with the next step
+ * to the person who asked. A failed email is logged and never undoes or hides the saved request.
+ */
+async function notifyStartRequest(clientId: string, r: StartRequest): Promise<void> {
+  const owner = env("OWNER_EMAIL");
+  const base = publicBaseUrl();
+  const wa = supportWhatsapp();
+  const source = (
+    await query<{ username: string | null; rule_name: string | null }>(
+      `SELECT l.username, COALESCE(NULLIF(ru.name, ''), ru.trigger_keyword) AS rule_name
+       FROM clients c JOIN tracked_links l ON l.token = c.source_link_token
+       LEFT JOIN automation_rules ru ON ru.id = l.rule_id
+       WHERE c.id = $1`,
+      [clientId]
+    )
+  ).rows[0];
+
+  if (owner) {
+    await sendMail({
+      to: owner,
+      replyTo: r.email,
+      idempotencyKey: `start-owner/${clientId}`,
+      subject: `New INSTAAUTO request: ${r.businessName} (@${r.instagramHandle})`,
+      text: [
+        `${r.contactName} from ${r.businessName} (@${r.instagramHandle}) asked to get started.`,
+        "",
+        `Sells: ${r.sells}`,
+        `Busiest post: ${r.busiestPostComments ?? "not given"} comments`,
+        `Buyers should go to: ${r.destination ?? "not given"}`,
+        `Email: ${r.email}${r.phone ? `, phone or WhatsApp ${r.phone}` : ""}`,
+        `Came from: ${source ? `an Instagram DM${source.username ? ` to @${source.username}` : ""}${source.rule_name ? `, campaign ${source.rule_name}` : ""}` : "the website directly"}`,
+        "",
+        "Reply to this email to answer them. Open Clients in the admin to move their setup steps along:",
+        `${base}/admin#clients`,
+      ].join("\n"),
+    }).catch((err) => console.error("owner alert mail failed:", err));
+  } else {
+    console.error("OWNER_EMAIL is not set, so nobody was told about a new start request");
+  }
+
+  await sendMail({
+    to: r.email,
+    ...(owner ? { replyTo: owner } : {}),
+    idempotencyKey: `start-confirm/${clientId}`,
+    subject: "We got your INSTAAUTO request",
+    text: [
+      `Hi ${r.contactName},`,
+      "",
+      `Thanks for asking about INSTAAUTO for ${r.businessName}. We'll reply within one working day to set up a short call.`,
+      "",
+      "What happens next:",
+      "1. We agree your plan and price on the call.",
+      "2. You switch your Instagram to a professional account, if it isn't one already.",
+      "3. We connect it together and test it on one of your posts before any buyer sees it.",
+      "",
+      `You can follow every step here: ${base}/account/sign-in (sign in with a code sent to this email).`,
+      ...(wa ? ["", `Questions? WhatsApp us: https://wa.me/${wa}`] : []),
+      "",
+      "If you didn't ask for this, you can ignore this email.",
+    ].join("\n"),
+  }).catch((err) => console.error("request confirmation mail failed:", err));
 }
 
 /** Sends a 6-digit sign-in code if the email belongs to an open client. Says nothing either way. */
@@ -174,9 +224,10 @@ export async function issueLoginCode(emailAddr: string): Promise<void> {
      VALUES ($1, $2, NOW() + ($3::bigint * interval '1 millisecond'))`,
     [client.id, hmacHex(authSecret(), `${client.id}:${code}`), String(CODE_TTL_MS)]
   );
+  // The code stays out of the subject line, which phones show on the lock screen.
   await sendMail({
     to: emailAddr,
-    subject: `Your INSTAAUTO sign-in code: ${code}`,
+    subject: "Your INSTAAUTO sign-in code",
     text: [
       `Hi ${client.contact_name},`,
       "",
@@ -184,6 +235,9 @@ export async function issueLoginCode(emailAddr: string): Promise<void> {
       "",
       "If you didn't ask for it, you can ignore this email. Nobody can sign in without the code.",
     ].join("\n"),
+  }).catch((err) => {
+    // Same answer either way, so a mail failure can't reveal which emails are clients.
+    console.error("sign-in code mail failed:", err);
   });
 }
 

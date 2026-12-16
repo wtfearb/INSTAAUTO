@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import { pinnedIgAccountId, publicBaseUrl } from "@/lib/config";
-import { encryptToken, verifyOAuthState } from "@/lib/crypto";
+import { encryptToken, readOAuthState } from "@/lib/crypto";
 import { exchangeUnifiedLoginCode } from "@/lib/meta-api";
 
 export const runtime = "nodejs";
@@ -17,8 +17,17 @@ export async function GET(req: NextRequest) {
   const baseUrl = publicBaseUrl(req.nextUrl.origin);
   const sp = req.nextUrl.searchParams;
 
-  // Bug fix: the callback used to accept any code from anyone and save that account as ACTIVE.
-  if (!verifyOAuthState(sp.get("state"), req.cookies.get("ia_oauth_nonce")?.value ?? null)) {
+  // The callback only completes a login that the admin started: the state must carry our signature
+  // and a nonce that exists in oauth_states, unexpired and unused. Using it marks it used.
+  const nonce = readOAuthState(sp.get("state"));
+  const consumed = nonce
+    ? await query(
+        `UPDATE oauth_states SET used_at = NOW()
+         WHERE nonce = $1 AND used_at IS NULL AND expires_at > NOW() RETURNING nonce`,
+        [nonce]
+      )
+    : null;
+  if (!consumed || consumed.rowCount !== 1) {
     return back(baseUrl, `auth_error=${encodeURIComponent("Login link expired or not started from the admin. Try Connect again.")}`);
   }
   const errorParam = sp.get("error");

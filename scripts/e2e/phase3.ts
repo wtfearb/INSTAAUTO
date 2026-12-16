@@ -21,7 +21,7 @@ async function post(path: string, body: unknown, headers: Record<string, string>
 }
 
 async function latestCode(to: string): Promise<string | null> {
-  const r = await db.query(`SELECT body FROM email_outbox WHERE to_email = $1 ORDER BY id DESC LIMIT 1`, [to]);
+  const r = await db.query(`SELECT body FROM email_outbox WHERE to_email = $1 AND subject LIKE '%sign-in code%' ORDER BY created_at DESC LIMIT 1`, [to]);
   const m = /\b(\d{6})\b/.exec(r.rows[0]?.body ?? "");
   return m?.[1] ?? null;
 }
@@ -177,6 +177,13 @@ async function main() {
   check("client saved with lowercase email and handle without @", row?.instagram_handle === "hamperhouse" && row?.status === "REQUESTED", row);
   const steps = (await db.query(`SELECT step, status FROM client_setup_steps WHERE client_id = $1 ORDER BY step`, [row?.id])).rows;
   check("7 setup steps created, step 1 waiting on us", steps.length === 7 && steps[0].status === "WAITING_ON_US", steps);
+  await new Promise((r) => setTimeout(r, 500));
+  const confirmRow = await db.query(`SELECT subject, body FROM email_outbox WHERE to_email = 'asha@example.com' ORDER BY created_at DESC LIMIT 1`);
+  check(
+    "requester gets a confirmation with the sign-in link",
+    confirmRow.rows[0]?.subject === "We got your INSTAAUTO request" && /\/account\/sign-in/.test(confirmRow.rows[0]?.body ?? ""),
+    confirmRow.rows[0]?.subject
+  );
   const s2 = await post(`/api/client/start`, form);
   check("same email again gives the same answer", s2.status === 200 && s2.json?.ok === true, s2.json);
   const count = (await db.query(`SELECT COUNT(*)::int AS n FROM clients`)).rows[0].n;
@@ -311,6 +318,11 @@ async function main() {
   check("old session no longer works", gone.status >= 300 && gone.status < 400, gone.status);
 
   await db.end();
+  const health = await admin(`/api/admin/health`);
+  const hText = JSON.stringify(health.json?.warnings ?? []);
+  check("health says plainly when emails are only saved, not sent", /Emails are not being sent/.test(hText), hText);
+  check("health says when no owner address is set", /OWNER_EMAIL is not set/.test(hText), hText);
+
   process.exit(report() ? 1 : 0);
 }
 

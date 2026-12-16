@@ -84,15 +84,31 @@ export function storeEnabled(): boolean {
   return env("STORE_ENABLED") === "1";
 }
 
-/** How mail is sent. "log" writes to the email_outbox table and is refused in production. */
-export function mailMode(): "log" | "ses" {
+/**
+ * How mail is sent. "resend" sends through Resend's API (RESEND_API_KEY, MAIL_FROM). "log" writes to
+ * the email_outbox table; it is for local tests and refused in production unless ALLOW_LOG_MAIL=1.
+ */
+export function mailMode(): "log" | "ses" | "resend" {
   const v = (env("MAIL_MODE") ?? "log").toLowerCase();
   if (v === "ses") return "ses";
+  if (v === "resend") {
+    if (!env("RESEND_API_KEY")) throw new Error("MAIL_MODE=resend needs RESEND_API_KEY");
+    return "resend";
+  }
   if (v !== "log") throw new Error(`Unsupported MAIL_MODE: ${v}`);
   if (process.env.NODE_ENV === "production" && env("ALLOW_LOG_MAIL") !== "1") {
-    throw new Error("MAIL_MODE=log is refused in production; set ses");
+    throw new Error("MAIL_MODE=log is refused in production; set resend");
   }
   return "log";
+}
+
+/** Sender for Resend. Without a verified domain only Resend's test sender works. */
+export function mailFrom(): string {
+  return env("MAIL_FROM") ?? "INSTAAUTO <onboarding@resend.dev>";
+}
+
+export function resendApiBase(): string {
+  return (env("RESEND_API_BASE") ?? "https://api.resend.com").replace(/\/$/, "");
 }
 
 /** Where a client's help button goes: your WhatsApp number, digits only with country code. */

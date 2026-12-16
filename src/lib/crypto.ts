@@ -137,6 +137,20 @@ export function createOAuthState(nonce: string, ttlSeconds = 600): string {
   return `${payload}.${hmacHex(stateSecret(), payload)}`;
 }
 
+/** The nonce inside a state we signed and that has not expired, or null. */
+export function readOAuthState(state: string | null): string | null {
+  if (!state) return null;
+  const [payload, sig] = state.split(".");
+  if (!payload || !sig || !timingSafeEqualStr(sig, hmacHex(stateSecret(), payload))) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { n?: string; e?: number };
+    if (!parsed.n || !parsed.e || parsed.e < Math.floor(Date.now() / 1000)) return null;
+    return parsed.n;
+  } catch {
+    return null;
+  }
+}
+
 export function verifyOAuthState(state: string | null, cookieNonce: string | null): boolean {
   if (!state || !cookieNonce) {
     return false;
