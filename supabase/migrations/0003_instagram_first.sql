@@ -70,3 +70,15 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   body TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ---------------------------------------------------------------------------
+-- Lock every new table like 0002 does: the app connects as the table owner
+-- (bypasses RLS); Supabase's public anon/authenticated API roles get nothing.
+-- Login codes and sessions must never be readable through Supabase's public API.
+-- ---------------------------------------------------------------------------
+ALTER TABLE clients ENABLE ROW LEVEL SECURITY;
+ALTER TABLE client_setup_steps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE client_login_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE client_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rate_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE email_outbox ENABLE ROW LEVEL SECURITY;

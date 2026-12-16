@@ -48,6 +48,13 @@ async function main() {
   await resetDb();
   await db.query(`TRUNCATE clients, client_setup_steps, client_login_codes, client_sessions, rate_limits, email_outbox CASCADE`);
 
+  console.log("Database lock");
+  const unlocked = await db.query(
+    `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity ORDER BY 1`
+  );
+  check("every table has row level security on", unlocked.rowCount === 0, unlocked.rows.map((r) => r.relname));
+
   console.log("Store is off");
   for (const path of ["/shop", "/p/anything", "/checkout/anything", "/order/abc"]) {
     const r = await fetch(`${APP}${path}`, { redirect: "manual" });
