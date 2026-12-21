@@ -64,6 +64,26 @@ function messageFor(kind: string) {
       },
     };
   }
+  if (kind === "carousel") {
+    const card = (title: string, image: string) => ({
+      title,
+      subtitle: image.slice(0, 80),
+      image_url: image,
+      buttons: [{ type: "web_url", url: site, title: "Open site" }],
+    });
+    return {
+      attachment: {
+        type: "template",
+        payload: {
+          template_type: "generic",
+          elements: [
+            card("Card A: placehold .png", "https://placehold.co/600x400.png"),
+            card("Card B: Wikimedia jpg", "https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg"),
+          ],
+        },
+      },
+    };
+  }
   return {
     text: "Phase 0 test: quick replies. Tap one.",
     quick_replies: [
@@ -101,6 +121,16 @@ export async function GET(req: NextRequest) {
     const r = await call(`${base}/${ig}/messages`, token, {
       method: "POST",
       body: JSON.stringify({ recipient: { comment_id: comment }, message: messageFor(kind) }),
+    });
+    return NextResponse.json({ kind, ...r });
+  }
+  if (action === "dm") {
+    const to = req.nextUrl.searchParams.get("to") ?? "";
+    const kind = req.nextUrl.searchParams.get("kind") ?? "carousel";
+    if (!/^\d+$/.test(to)) return NextResponse.json({ error: "recipient id needed" }, { status: 400 });
+    const r = await call(`${base}/${ig}/messages`, token, {
+      method: "POST",
+      body: JSON.stringify({ recipient: { id: to }, message: messageFor(kind) }),
     });
     return NextResponse.json({ kind, ...r });
   }
