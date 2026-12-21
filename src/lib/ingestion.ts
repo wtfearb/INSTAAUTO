@@ -44,6 +44,11 @@ export interface MessageIngestionInput {
   isQuickReply: boolean;
   quickReplyPayload?: string | null;
   rawPayload: Record<string, unknown>;
+  /**
+   * From the inbox reader: only answer taps (flow buttons, quick replies, a yes to a follow-up)
+   * in chats we started. Keyword campaigns never answer a DM found this way.
+   */
+  tapsOnly?: boolean;
 }
 
 export interface IngestionOutcome {
@@ -443,6 +448,16 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
       return { status: "duplicate", jobsCreated: 0 };
     }
 
+    if (input.tapsOnly) {
+      const known = await client.query(
+        `SELECT 1 FROM conversations WHERE tenant_id = $1 AND igsid = $2 AND last_rule_id IS NOT NULL LIMIT 1`,
+        [tenant.id, input.senderIgsid]
+      );
+      if (known.rows.length === 0) {
+        return { status: "skipped", jobsCreated: 0, reason: "Not a chat a campaign started" };
+      }
+    }
+
     // The person wrote to us: the 24-hour window opens now.
     const conv = (
       await client.query<ConversationRow>(
@@ -581,6 +596,10 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
         );
         return { status: "enqueued", jobsCreated: 1 };
       }
+    }
+
+    if (input.tapsOnly) {
+      return { status: "no_rule_matched", jobsCreated: 0 };
     }
 
     // Otherwise: keyword campaigns that apply to DMs (no post selected).

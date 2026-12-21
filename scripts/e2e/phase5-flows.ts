@@ -2,7 +2,7 @@
  * Conversation-flow checks: a campaign with buttons, cards and steps, sent end to end against
  * the Meta stub. Same setup as phase0.ts. Run: npx tsx scripts/e2e/phase5-flows.ts
  */
-import { admin, check, commentEvent, db, drain, messageEvent, report, resetDb, sentMessages, sleep, webhook, IG } from "./lib";
+import { admin, check, commentEvent, cron, db, drain, messageEvent, report, resetDb, sentMessages, sleep, stub, webhook, IG } from "./lib";
 
 const flow = {
   start: "hi",
@@ -145,6 +145,43 @@ async function main() {
   await webhook(messageEvent("m_bad", "igsid_asha", "x", `F:${rule?.id}:gone`));
   const skipped = (await db.query(`SELECT COUNT(*)::int AS n FROM outbound_jobs WHERE event_id = 'm_bad'`)).rows[0];
   check("tap on a step that was deleted sends nothing", skipped?.n === 0, skipped);
+
+  console.log("Taps read from the DM inbox (no webhook)");
+  await webhook(commentEvent("fc3", "price", { id: "igsid_meera", username: "meera" }));
+  await drain(1);
+  const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+  await stub("/__inbox", {
+    data: [
+      {
+        participants: { data: [{ id: IG, username: "stub_shop" }, { id: "igsid_meera", username: "meera" }] },
+        messages: { data: [
+          { id: "inb_old", message: "Yes please", from: { id: "igsid_meera" }, created_time: iso(20 * 60 * 1000) },
+          { id: "inb1", message: "Yes please", from: { id: "igsid_meera" }, created_time: iso(5000) },
+          { id: "inb_mine", message: "Hi @meera! Want the price list?", from: { id: IG }, created_time: iso(60000) },
+        ] },
+      },
+      {
+        participants: { data: [{ id: IG }, { id: "igsid_stranger" }] },
+        messages: { data: [{ id: "inb2", message: "price", from: { id: "igsid_stranger" }, created_time: iso(3000) }] },
+      },
+    ],
+  });
+  const poll1 = await cron("/api/cron/poll-inbox");
+  check("inbox reader runs", poll1.status === 200 && poll1.json?.ok === true, poll1.json);
+  await drain(1);
+  sent = await sentMessages();
+  const toMeera = sent.filter((s) => s.body?.recipient?.id === "igsid_meera");
+  check("a tap seen in the inbox sends the next step", toMeera.length === 1 && toMeera[0].body.message.text === "Here are our hampers", toMeera);
+  check("a DM from someone we never wrote to is not answered", !sent.some((s) => s.body?.recipient?.id === "igsid_stranger"));
+  const oldSeen = (await db.query(`SELECT 1 FROM webhook_events WHERE event_id = 'inb_old'`)).rowCount;
+  check("messages older than 15 minutes are ignored", oldSeen === 0, oldSeen);
+  const poll2 = await cron("/api/cron/poll-inbox");
+  await sleep(2300);
+  await drain(2);
+  sent = await sentMessages();
+  check("reading the inbox again doesn't send the step twice", poll2.json?.summary?.seen === 0 && sent.filter((s) => s.body?.recipient?.id === "igsid_meera").length === 2, poll2.json);
+  const noAuth = await fetch(`${process.env.E2E_APP ?? "http://127.0.0.1:3000"}/api/cron/poll-inbox`);
+  check("inbox reader needs the cron secret", noAuth.status === 401, noAuth.status);
 
   console.log("Editing");
   const off = await admin(`/api/rules/${rule?.id}`, { method: "PATCH", body: JSON.stringify({ flow: null, dm_text: "Plain DM {link}" }) });

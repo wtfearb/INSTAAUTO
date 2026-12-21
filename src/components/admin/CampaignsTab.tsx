@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { AutomationRuleRow, MatchType } from "@/db/types";
+import type { Flow } from "@/lib/flow";
+import { FlowEditor, makeTemplate, PhonePreview, TEMPLATES } from "./FlowEditor";
 import { api, Badge, Button, Card, ErrorLine, Field, inputCls, shortText, Toggle } from "./ui";
 
 interface Post {
@@ -33,6 +35,10 @@ interface FormState {
   starts_at: string;
   ends_at: string;
   is_active: boolean;
+  /** Conversation steps; null is the plain first DM with an optional follow-up. */
+  flow: Flow | null;
+  /** True while choosing a starting template for a new conversation. */
+  picking: boolean;
 }
 
 const EMPTY: FormState = {
@@ -53,7 +59,38 @@ const EMPTY: FormState = {
   starts_at: "",
   ends_at: "",
   is_active: true,
+  flow: null,
+  picking: false,
 };
+
+/** The plain message shown as a one- or two-step chat, so the preview works for both styles. */
+function plainAsFlow(f: FormState): Flow {
+  const followup = f.followup_text.trim() && f.quick_reply_label.trim();
+  const linkNote = f.destination_url.trim() || f.product_id ? (f.dm_text.includes("{link}") ? f.dm_text : `${f.dm_text.trimEnd()}\n\n{link}`) : f.dm_text;
+  return {
+    version: 1,
+    start: "a",
+    steps: [
+      {
+        id: "a",
+        blocks: [
+          followup
+            ? { type: "text", text: linkNote, quick_replies: [{ title: f.quick_reply_label, next: "b" }] }
+            : { type: "text", text: linkNote },
+        ],
+      },
+      ...(followup ? [{ id: "b", blocks: [{ type: "text" as const, text: f.followup_text }] }] : []),
+    ],
+  };
+}
+
+function flowSummary(flow: Flow): string {
+  const first = flow.steps.find((st) => st.id === flow.start)?.blocks[0];
+  if (!first) return "Conversation";
+  if (first.type === "text") return first.text.slice(0, 900) || "Conversation";
+  if (first.type === "cards") return `[${first.cards.length === 1 ? "card" : `${first.cards.length} cards`}] ${first.cards.map((c) => c.title).join(", ")}`.slice(0, 900);
+  return "[picture]";
+}
 
 function toLocalInput(iso: string | null): string {
   if (!iso) return "";
@@ -81,6 +118,8 @@ function fromRule(r: AutomationRuleRow): FormState {
     starts_at: toLocalInput(r.starts_at),
     ends_at: toLocalInput(r.ends_at),
     is_active: r.is_active,
+    flow: r.flow ?? null,
+    picking: false,
   };
 }
 
@@ -122,9 +161,10 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
       media_id: form.media_id || null,
       match_type: form.match_type,
       trigger_keyword: form.match_type === "ANY" ? "*" : form.trigger_keyword,
-      dm_text: form.dm_text,
-      quick_reply_label: form.quick_reply_label || null,
-      followup_text: form.followup_text || null,
+      dm_text: form.flow ? flowSummary(form.flow) : form.dm_text,
+      quick_reply_label: form.flow ? null : form.quick_reply_label || null,
+      followup_text: form.flow ? null : form.followup_text || null,
+      flow: form.flow,
       public_reply_variants: form.public_replies.split("\n").map((s) => s.trim()).filter(Boolean),
       product_id: storeOn ? form.product_id || null : null,
       destination_url: form.destination_url || null,
@@ -209,9 +249,73 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
               </Field>
             )}
             <div className="md:col-span-2">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-zinc-300">DM style</span>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => (f ? { ...f, flow: null, picking: false } : f))}
+                  className={`rounded-full border px-3 py-1 text-xs ${!form.flow && !form.picking ? "border-indigo-500 bg-indigo-600/30 text-white" : "border-zinc-700 text-zinc-300"}`}
+                >
+                  Plain message
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => (f ? { ...f, picking: !f.flow } : f))}
+                  className={`rounded-full border px-3 py-1 text-xs ${form.flow || form.picking ? "border-indigo-500 bg-indigo-600/30 text-white" : "border-zinc-700 text-zinc-300"}`}
+                >
+                  Conversation (buttons, cards, steps)
+                </button>
+              </div>
+              {form.picking && !form.flow && (
+                <div className="mb-3 grid gap-2 sm:grid-cols-3">
+                  {TEMPLATES.map((t) => (
+                    <button
+                      key={t.kind}
+                      type="button"
+                      onClick={() => setForm((f) => (f ? { ...f, flow: makeTemplate(t.kind), picking: false } : f))}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-left hover:border-indigo-500"
+                    >
+                      <div className="text-sm font-medium text-white">{t.title}</div>
+                      <div className="mt-0.5 text-[11px] text-zinc-400">{t.about}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+                <div className="space-y-4">
+                  {form.flow ? (
+                    <FlowEditor
+                      flow={form.flow}
+                      onChange={(fl) => set("flow", fl)}
+                      hasCampaignLink={Boolean(form.destination_url.trim() || (storeOn && form.product_id))}
+                    />
+                  ) : (
+                    !form.picking && (
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <div className="md:col-span-2">
               <Field label="First DM" hint="{name} is their username. {link} is the tracked link to where buyers go; it's added at the end if you leave it out.">
                 <textarea rows={3} className={inputCls} value={form.dm_text} onChange={(e) => set("dm_text", e.target.value)} />
               </Field>
+            </div>
+            <Field label="Button label (optional)" hint="Up to 20 characters. Needed if you add a follow-up.">
+              <input className={inputCls} maxLength={20} value={form.quick_reply_label} onChange={(e) => set("quick_reply_label", e.target.value)} placeholder="Send details" />
+            </Field>
+            <div className="md:col-span-2">
+              <Field label="Follow-up message (optional)" hint="Sent when they tap the button or reply yes.">
+                <textarea rows={2} className={inputCls} value={form.followup_text} onChange={(e) => set("followup_text", e.target.value)} />
+              </Field>
+            </div>
+                      </div>
+                    )
+                  )}
+                </div>
+                {!form.picking && (
+                  <div className="lg:sticky lg:top-4 lg:self-start">
+                    <p className="mb-1.5 text-center text-[11px] text-zinc-400">How the DM will look</p>
+                    <PhonePreview flow={form.flow ?? plainAsFlow(form)} keyword={form.match_type === "ANY" ? "" : form.trigger_keyword} />
+                  </div>
+                )}
+              </div>
             </div>
             <Field label="Where buyers go" hint="Your website page, or a WhatsApp number like 919876543210. The DM link opens it, and clicks are counted.">
               <input className={inputCls} value={form.destination_url} onChange={(e) => set("destination_url", e.target.value)} placeholder="https://yourshop.in/hampers or 919876543210" />
@@ -228,14 +332,6 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
               </select>
             </Field>
             )}
-            <Field label="Button label (optional)" hint="Up to 20 characters. Needed if you add a follow-up.">
-              <input className={inputCls} maxLength={20} value={form.quick_reply_label} onChange={(e) => set("quick_reply_label", e.target.value)} placeholder="Send details" />
-            </Field>
-            <div className="md:col-span-2">
-              <Field label="Follow-up message (optional)" hint="Sent when they tap the button or reply yes.">
-                <textarea rows={2} className={inputCls} value={form.followup_text} onChange={(e) => set("followup_text", e.target.value)} />
-              </Field>
-            </div>
             <div className="md:col-span-2">
               <Field label="Public replies under the comment" hint="One per line; one is picked at random. Leave empty for none.">
                 <textarea rows={2} className={inputCls} value={form.public_replies} onChange={(e) => set("public_replies", e.target.value)} />
@@ -286,7 +382,7 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                     {r.match_type === "ANY" ? "Any comment" : `${r.match_type.toLowerCase().replace("_", " ")} "${r.trigger_keyword}"`} on{" "}
                     {postLabel(r.media_id)}
                     {r.product_id ? " · with product link" : r.destination_url ? " · with link" : ""}
-                    {r.followup_text ? " · with follow-up" : ""}
+                    {r.flow ? ` · conversation, ${r.flow.steps.length} step${r.flow.steps.length === 1 ? "" : "s"}` : r.followup_text ? " · with follow-up" : ""}
                   </p>
                   <p className="text-xs text-zinc-500">{shortText(r.dm_text, 100)}</p>
                 </div>

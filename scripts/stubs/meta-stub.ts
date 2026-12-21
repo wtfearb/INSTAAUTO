@@ -18,6 +18,7 @@ type Json = Record<string, unknown>;
 const sent: Json[] = [];
 let media: Json[] = [];
 let comments: Record<string, Json[]> = {};
+let inbox: Json[] = [];
 let failMode = "none";
 let failTimes = 0;
 const mails: Json[] = [];
@@ -43,13 +44,17 @@ const server = http.createServer(async (req, res) => {
 
   if (path === "/__sent") return send(res, 200, { sent });
   if (path === "/__reset") {
-    sent.length = 0; media = []; comments = {}; failMode = "none"; failTimes = 0; repliedComments.clear();
+    sent.length = 0; media = []; comments = {}; inbox = []; failMode = "none"; failTimes = 0; repliedComments.clear();
     mails.length = 0; mailFailTimes = 0;
     return send(res, 200, { ok: true });
   }
   if (path === "/__media") {
     media = (body.media as Json[]) ?? [];
     comments = (body.comments as Record<string, Json[]>) ?? {};
+    return send(res, 200, { ok: true });
+  }
+  if (path === "/__inbox") {
+    inbox = (body.data as Json[]) ?? [];
     return send(res, 200, { ok: true });
   }
   if (path === "/__mails") return send(res, 200, { mails });
@@ -114,6 +119,11 @@ const server = http.createServer(async (req, res) => {
   if (m && req.method === "POST") {
     sent.push({ kind: "public_reply", comment_id: m[1], body });
     return send(res, 200, { id: `reply_${sent.length}` });
+  }
+  // GET /{ig}/conversations (DM inbox)
+  m = path.match(/^\/([^/]+)\/conversations$/);
+  if (m && req.method === "GET") {
+    return send(res, 200, { data: inbox });
   }
   // GET /{ig}/media
   m = path.match(/^\/([^/]+)\/media$/);

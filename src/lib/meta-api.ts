@@ -235,6 +235,44 @@ export async function fetchMediaComments(
  * Instagram-Login tokens last 60 days and must be refreshed (>= 24h old, still valid).
  * Facebook-Login Page/BISU tokens do not use this endpoint.
  */
+export interface InboxMessage {
+  id: string;
+  message?: string;
+  created_time: string;
+  from?: { id?: string; username?: string };
+}
+
+/**
+ * Recent DM conversations with their newest messages. Used to see button taps while Meta does
+ * not deliver message webhooks to an unpublished app (Phase 0: a tap shows here as a message
+ * whose text is the button's label).
+ */
+export async function listRecentInboxMessages(
+  igAccountId: string,
+  accessToken: string,
+  opts: { conversations?: number; messagesEach?: number } = {}
+): Promise<{ igsid: string; messages: InboxMessage[] }[]> {
+  const convLimit = Math.min(Math.max(opts.conversations ?? 25, 1), 50);
+  const msgLimit = Math.min(Math.max(opts.messagesEach ?? 5, 1), 20);
+  const fields = `participants,updated_time,messages.limit(${msgLimit}){id,message,created_time,from}`;
+  const url =
+    `${graphBase()}/${encodeURIComponent(igAccountId)}/conversations` +
+    `?platform=instagram&limit=${convLimit}&fields=${encodeURIComponent(fields)}`;
+  const data = await graphRequest<{
+    data?: {
+      participants?: { data?: { id?: string; username?: string }[] };
+      messages?: { data?: InboxMessage[] };
+    }[];
+  }>(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const out: { igsid: string; messages: InboxMessage[] }[] = [];
+  for (const c of data.data ?? []) {
+    const other = (c.participants?.data ?? []).find((x) => x.id && x.id !== igAccountId);
+    if (!other?.id) continue;
+    out.push({ igsid: other.id, messages: c.messages?.data ?? [] });
+  }
+  return out;
+}
+
 export async function refreshInstagramToken(
   accessToken: string
 ): Promise<{ accessToken: string; expiresInSeconds: number | null }> {
