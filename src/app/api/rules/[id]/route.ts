@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
+import { parseFlow } from "@/lib/flow";
 import { getPrimaryTenant } from "@/lib/tenant";
 import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
 
@@ -51,6 +52,11 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
         )
       );
       sets.push(`public_reply_variants = $${vals.length}::jsonb`);
+    }
+    if ("flow" in body) {
+      // null turns the campaign back into a plain first DM.
+      vals.push(body.flow === null ? null : JSON.stringify(parseFlow(body.flow)));
+      sets.push(`flow = $${vals.length}::jsonb`);
     }
     if (sets.length === 0) throw new InputError("Nothing to change");
     const res = await query<AutomationRuleRow>(

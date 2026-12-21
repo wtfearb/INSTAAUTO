@@ -215,6 +215,30 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
       }
     }
 
+    // Flow steps: message N waits for message N-1 of the same step, so the person reads them
+    // in order even when one was held back by a pace limit. If an earlier one failed, the rest
+    // are dropped rather than sent out of context.
+    if (job.payload.group && (job.payload.seq ?? 0) > 0) {
+      const prev = (
+        await query<{ status: string }>(
+          `SELECT status FROM outbound_jobs
+           WHERE tenant_id = $1 AND payload->>'group' = $2 AND (payload->>'seq')::int = $3
+           LIMIT 1`,
+          [job.tenant_id, job.payload.group, (job.payload.seq ?? 0) - 1]
+        )
+      ).rows[0];
+      if (prev && prev.status !== "SENT") {
+        if (prev.status === "PENDING" || prev.status === "PROCESSING") {
+          await reschedule(job, 3, "Waiting for the message before it in this step", false);
+          summary.deferred += 1;
+        } else {
+          await finishJob(job, "FAILED", "The message before it in this step was not sent");
+          summary.failed += 1;
+        }
+        continue;
+      }
+    }
+
     let accessToken: string;
     try {
       accessToken = decryptToken(tenant.access_token_enc);
@@ -229,6 +253,7 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
         text: job.payload.text,
         quickReplyLabel: job.payload.quick_reply_label,
         quickReplyPayload: job.payload.quick_reply_payload,
+        message: job.payload.message ?? null,
       };
       if (job.job_type === "PRIVATE_REPLY") {
         await sendPrivateReply(tenant.ig_account_id, accessToken, job.recipient_ref, message);
@@ -251,11 +276,12 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
             [tenant.id, job.payload.comment_id]
           );
         }
-        if (job.job_type !== "PUBLIC_COMMENT_REPLY") {
+        const laterFlowMessage = job.payload.kind === "FLOW_STEP" && (job.payload.seq ?? 0) > 0;
+        if (job.job_type !== "PUBLIC_COMMENT_REPLY" && !laterFlowMessage) {
           await logFunnelEvent(
             {
               tenantId: tenant.id,
-              kind: job.payload.kind === "FOLLOWUP" ? "FOLLOWUP_SENT" : "DM_SENT",
+              kind: job.payload.kind === "FOLLOWUP" || job.payload.kind === "FLOW_STEP" ? "FOLLOWUP_SENT" : "DM_SENT",
               ruleId: job.payload.rule_id ?? null,
               linkToken: job.payload.link_token ?? null,
             },

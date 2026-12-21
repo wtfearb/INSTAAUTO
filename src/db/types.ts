@@ -36,6 +36,8 @@ export interface AutomationRuleRow {
   followup_text: string | null;
   product_id: string | null;
   destination_url: string | null;
+  /** Conversation steps (0006). Null: the classic first DM + optional follow-up. */
+  flow: import("@/lib/flow").Flow | null;
   auto_send: boolean;
   once_per_user: boolean;
   max_per_hour: number | null;
@@ -64,6 +66,8 @@ export interface ConversationRow {
   lead_token: string | null;
   last_rule_id: string | null;
   last_link_token: string | null;
+  /** The flow step this person last received (0006). */
+  last_step_id: string | null;
   window_expires_at: string | null;
   created_at: string;
   updated_at: string;
@@ -73,12 +77,18 @@ export interface OutboundJobPayload {
   text: string;
   quick_reply_label?: string | null;
   quick_reply_payload?: string | null;
+  /** A ready Meta message object (flows); when set it is sent instead of text + quick reply. */
+  message?: Record<string, unknown> | null;
+  step_id?: string | null;
   comment_id?: string;
   igsid?: string;
   rule_id?: string;
   media_id?: string | null;
   link_token?: string | null;
-  kind?: "FIRST_DM" | "FOLLOWUP" | "RULE_DM";
+  kind?: "FIRST_DM" | "FOLLOWUP" | "RULE_DM" | "FLOW_STEP";
+  /** Messages of one flow step share a group and go out in seq order. */
+  group?: string;
+  seq?: number;
 }
 
 export interface OutboundJobRow {

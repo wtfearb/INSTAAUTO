@@ -86,9 +86,14 @@ export interface SendMessagePayload {
   quickReplyLabel?: string | null;
   /** Echoed back by Meta when the person taps the quick reply; used to send the follow-up. */
   quickReplyPayload?: string | null;
+  /** A ready message object from a conversation flow (buttons, cards, picture). Wins over text. */
+  message?: Record<string, unknown> | null;
 }
 
 function buildMessageObject(payload: SendMessagePayload) {
+  if (payload.message && typeof payload.message === "object") {
+    return payload.message;
+  }
   const label = payload.quickReplyLabel?.trim();
   if (label) {
     return {

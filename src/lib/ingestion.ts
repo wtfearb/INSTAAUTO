@@ -6,7 +6,9 @@ import type {
   ConversationRow,
   TenantRow,
 } from "@/db/types";
-import { createRuleLink, linkUrl, logFunnelEvent, renderMessage } from "@/lib/funnel";
+import { createRuleLink, createTrackedLink, linkUrl, logFunnelEvent, renderMessage } from "@/lib/funnel";
+import { buildStepMessages, describeMessage, parseStepPayload, stepForTapText, type OutgoingMessage } from "@/lib/flow";
+import { randomUUID } from "node:crypto";
 import { evaluateRules, pickPublicReplyVariant } from "@/lib/rule-engine";
 import { getSettings, isAllowedAccount } from "@/lib/tenant";
 
@@ -81,6 +83,95 @@ async function setCommentStatus(
 }
 
 /**
+ * Builds one flow step for a person, making a tracked link for every link button (the
+ * campaign's own link once, plus one per custom website).
+ */
+async function buildFlowStep(
+  client: PoolClient,
+  tenantId: string,
+  rule: AutomationRuleRow,
+  stepId: string,
+  who: { commentId: string | null; igsid: string | null; username: string | null }
+): Promise<{ messages: OutgoingMessage[]; firstToken: string | null }> {
+  let firstToken: string | null = null;
+  const messages = await buildStepMessages(rule.flow!, stepId, {
+    ruleId: rule.id,
+    username: who.username,
+    makeLink: async (url) => {
+      const token = url
+        ? await createTrackedLink(
+            {
+              tenantId,
+              productId: null,
+              destinationUrl: url,
+              ruleId: rule.id,
+              commentId: who.commentId,
+              igsid: who.igsid,
+              username: who.username,
+            },
+            client
+          )
+        : await createRuleLink(rule, { tenantId, ...who }, client);
+      if (!token) return null;
+      firstToken ??= token;
+      return linkUrl(token);
+    },
+  });
+  return { messages, firstToken };
+}
+
+/**
+ * Queues every message of a flow step as DMs, in order, spaced by the step's pauses. The
+ * person has just written or tapped, so the 24-hour window is open.
+ */
+async function enqueueFlowStep(
+  client: PoolClient,
+  tenant: TenantRow,
+  rule: AutomationRuleRow,
+  stepId: string,
+  igsid: string,
+  username: string | null,
+  eventId: string
+): Promise<number> {
+  const built = await buildFlowStep(client, tenant.id, rule, stepId, { commentId: null, igsid, username });
+  const group = randomUUID();
+  let seq = 0;
+  for (const m of built.messages) {
+    await client.query(
+      `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
+       VALUES ($1, $2, 'DM_REPLY', $3, $4::jsonb, 'PENDING',
+               NOW() + make_interval(secs => $5::double precision))`,
+      [
+        tenant.id,
+        eventId,
+        igsid,
+        JSON.stringify({
+          text: describeMessage(m.message),
+          message: m.message,
+          igsid,
+          rule_id: rule.id,
+          link_token: built.firstToken,
+          kind: "FLOW_STEP",
+          step_id: stepId,
+          group,
+          seq,
+        }),
+        // A millisecond apart keeps the order even when pauses are equal.
+        m.delaySeconds + seq / 1000,
+      ]
+    );
+    seq += 1;
+  }
+  await client.query(
+    `UPDATE conversations SET last_rule_id = $3, last_step_id = $4,
+       last_link_token = COALESCE($5, last_link_token), updated_at = NOW()
+     WHERE tenant_id = $1 AND igsid = $2`,
+    [tenant.id, igsid, rule.id, stepId, built.firstToken]
+  );
+  return seq;
+}
+
+/**
  * Queues the first DM (a private reply to the comment) for one comment + campaign.
  * The tracked product link goes IN this first message: Meta allows only one private reply
  * per comment, and inbound DM webhooks may not arrive without Advanced Access, so the funnel
@@ -98,19 +189,42 @@ export async function enqueueFirstDm(
   rule: AutomationRuleRow,
   opts: { publicReply: boolean }
 ): Promise<number> {
-  const linkToken = await createRuleLink(
-    rule,
-    { tenantId: tenant.id, commentId: comment.commentId, igsid: comment.igsid, username: comment.username },
-    client
-  );
+  let linkToken: string | null;
+  let firstPayload: Record<string, unknown>;
+  if (rule.flow) {
+    // Conversation flow: the first step is a single message (checked when saved).
+    const built = await buildFlowStep(client, tenant.id, rule, rule.flow.start, {
+      commentId: comment.commentId,
+      igsid: comment.igsid,
+      username: comment.username,
+    });
+    const first = built.messages[0];
+    if (!first) throw new Error(`Campaign ${rule.id} first step has no message`);
+    linkToken = built.firstToken;
+    firstPayload = {
+      text: describeMessage(first.message),
+      message: first.message,
+      step_id: rule.flow.start,
+    };
+  } else {
+    linkToken = await createRuleLink(
+      rule,
+      { tenantId: tenant.id, commentId: comment.commentId, igsid: comment.igsid, username: comment.username },
+      client
+    );
+    const text = renderMessage(
+      rule.dm_text,
+      { link: linkToken ? linkUrl(linkToken) : null, username: comment.username },
+      true
+    );
+    const hasFollowup = Boolean(rule.followup_text?.trim());
+    firstPayload = {
+      text,
+      quick_reply_label: hasFollowup ? rule.quick_reply_label : null,
+      quick_reply_payload: `RULE:${rule.id}`,
+    };
+  }
 
-  const text = renderMessage(
-    rule.dm_text,
-    { link: linkToken ? linkUrl(linkToken) : null, username: comment.username },
-    true
-  );
-
-  const hasFollowup = Boolean(rule.followup_text?.trim());
   await client.query(
     `INSERT INTO outbound_jobs (tenant_id, event_id, job_type, recipient_ref, payload, status, scheduled_for)
      VALUES ($1, $2, 'PRIVATE_REPLY', $3, $4::jsonb, 'PENDING', NOW())`,
@@ -119,9 +233,7 @@ export async function enqueueFirstDm(
       comment.commentId,
       comment.commentId,
       JSON.stringify({
-        text,
-        quick_reply_label: hasFollowup ? rule.quick_reply_label : null,
-        quick_reply_payload: `RULE:${rule.id}`,
+        ...firstPayload,
         comment_id: comment.commentId,
         igsid: comment.igsid,
         rule_id: rule.id,
@@ -136,16 +248,17 @@ export async function enqueueFirstDm(
   if (comment.igsid) {
     // A comment does NOT open the 24h messaging window; only the person messaging us does.
     await client.query(
-      `INSERT INTO conversations (tenant_id, igsid, ig_username, fsm_state, last_rule_id, last_link_token)
-       VALUES ($1, $2, $3, 'AWAITING_REPLY', $4, $5)
+      `INSERT INTO conversations (tenant_id, igsid, ig_username, fsm_state, last_rule_id, last_link_token, last_step_id)
+       VALUES ($1, $2, $3, 'AWAITING_REPLY', $4, $5, $6)
        ON CONFLICT (tenant_id, igsid) DO UPDATE SET
          ig_username = COALESCE(EXCLUDED.ig_username, conversations.ig_username),
          fsm_state = CASE WHEN conversations.fsm_state = 'LEAD_CAPTURED'
                           THEN conversations.fsm_state ELSE 'AWAITING_REPLY' END,
          last_rule_id = EXCLUDED.last_rule_id,
          last_link_token = COALESCE(EXCLUDED.last_link_token, conversations.last_link_token),
+         last_step_id = EXCLUDED.last_step_id,
          updated_at = NOW()`,
-      [tenant.id, comment.igsid, comment.username, rule.id, linkToken]
+      [tenant.id, comment.igsid, comment.username, rule.id, linkToken, rule.flow ? rule.flow.start : null]
     );
   }
 
@@ -343,6 +456,62 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
       )
     ).rows[0]!;
 
+    // Conversation flows: a tap on a step button or quick reply carries F:<campaign>:<step>.
+    // When only the words arrive (the inbox shows a tap as a message with the button's label),
+    // match them against the buttons of the step this person last received.
+    const tap = parseStepPayload(input.quickReplyPayload);
+    let flowRuleId = tap?.ruleId ?? null;
+    let flowStepId = tap?.stepId ?? null;
+    if (!tap && conv.last_rule_id && input.text) {
+      const lastRule = (
+        await client.query<AutomationRuleRow>(
+          `SELECT * FROM automation_rules WHERE id = $1 AND tenant_id = $2`,
+          [conv.last_rule_id, tenant.id]
+        )
+      ).rows[0];
+      if (lastRule?.flow) {
+        const next = stepForTapText(lastRule.flow, conv.last_step_id, input.text);
+        if (next) {
+          flowRuleId = lastRule.id;
+          flowStepId = next;
+        }
+      }
+    }
+    if (flowRuleId && flowStepId) {
+      const rule = (
+        await client.query<AutomationRuleRow>(
+          `SELECT * FROM automation_rules WHERE id = $1 AND tenant_id = $2`,
+          [flowRuleId, tenant.id]
+        )
+      ).rows[0];
+      if (!rule?.flow || !rule.flow.steps.some((st) => st.id === flowStepId)) {
+        return { status: "skipped", jobsCreated: 0, reason: "That step no longer exists" };
+      }
+      // A double tap sends the step once: same step as the last one sent, within 30 seconds.
+      // Going back to an earlier step (after another one) is allowed.
+      const recent = conv.last_step_id !== flowStepId ? { rows: [] } : await client.query(
+        `SELECT 1 FROM outbound_jobs
+         WHERE tenant_id = $1 AND job_type = 'DM_REPLY' AND recipient_ref = $2
+           AND payload->>'rule_id' = $3 AND payload->>'step_id' = $4
+           AND status IN ('PENDING', 'PROCESSING', 'SENT')
+           AND created_at > NOW() - INTERVAL '30 seconds'
+         LIMIT 1`,
+        [tenant.id, input.senderIgsid, rule.id, flowStepId]
+      );
+      if (recent.rows.length > 0) {
+        return { status: "skipped", jobsCreated: 0, reason: "Step just sent" };
+      }
+      const jobs = await enqueueFlowStep(
+        client, tenant, rule, flowStepId, input.senderIgsid, conv.ig_username, input.messageId
+      );
+      await client.query(
+        `UPDATE conversations SET fsm_state = 'LEAD_CAPTURED', updated_at = NOW()
+         WHERE tenant_id = $1 AND igsid = $2`,
+        [tenant.id, input.senderIgsid]
+      );
+      return { status: "enqueued", jobsCreated: jobs };
+    }
+
     // Bug fix: a "YES" reply or a tap on the quick reply used to get no answer.
     let followupRuleId: string | null = null;
     const qp = input.quickReplyPayload ?? "";
@@ -427,6 +596,13 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
     const match = evaluateRules(rules, { text: input.text, mediaId: null });
     if (!match) {
       return { status: "no_rule_matched", jobsCreated: 0 };
+    }
+
+    if (match.rule.flow) {
+      const jobs = await enqueueFlowStep(
+        client, tenant, match.rule, match.rule.flow.start, input.senderIgsid, conv.ig_username, input.messageId
+      );
+      return { status: "enqueued", jobsCreated: jobs };
     }
 
     const linkToken = await createRuleLink(
