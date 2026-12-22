@@ -1,4 +1,8 @@
-import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
+import { Pool, types, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
+
+// Keep DATE columns (due_on, next_bill_on) as plain YYYY-MM-DD text. By default pg makes them
+// timestamps at the server's local midnight, which can move the day and cannot be saved back.
+types.setTypeParser(types.builtins.DATE, (value) => value);
 
 declare global {
   var __pgPool: Pool | undefined;

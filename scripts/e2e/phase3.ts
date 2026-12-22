@@ -282,7 +282,13 @@ async function main() {
     method: "PATCH",
     body: JSON.stringify({ status: "WAITING_ON_CLIENT", note: "Switch to a creator account", due_on: "2026-12-20" }),
   });
-  check("steps can be moved", st.json?.step?.status === "DONE" && st2.json?.step?.due_on?.startsWith("2026-12-20"), [st.json, st2.json]);
+  check("steps can be moved", st.json?.step?.status === "DONE" && st2.json?.step?.due_on === "2026-12-20", [st.json, st2.json]);
+  // The admin page sends back the date it was given, so a saved date has to save again unchanged.
+  const st2Again = await admin(`/api/admin/clients/${c.id}/steps/2`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "WAITING_ON_CLIENT", note: "Switch to a creator account", due_on: st2.json?.step?.due_on }),
+  });
+  check("a step with a date can be saved again", st2Again.status === 200 && st2Again.json?.step?.due_on === "2026-12-20", st2Again.json);
   const badStep = await admin(`/api/admin/clients/${c.id}/steps/9`, { method: "PATCH", body: JSON.stringify({ status: "DONE" }) });
   check("unknown step refused", badStep.status === 400, badStep.json);
   const badStatus = await admin(`/api/admin/clients/${c.id}/steps/3`, { method: "PATCH", body: JSON.stringify({ status: "MAYBE" }) });
@@ -294,6 +300,11 @@ async function main() {
     body: JSON.stringify({ price_note: "Free pilot until 15 January", monthly_price_paise: 0, next_bill_on: "2027-01-15" }),
   });
   check("price can be set", price.json?.client?.price_note === "Free pilot until 15 January", price.json);
+  const priceAgain = await admin(`/api/admin/clients/${c.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ next_bill_on: price.json?.client?.next_bill_on }),
+  });
+  check("a client with a bill date can be saved again", priceAgain.status === 200 && priceAgain.json?.client?.next_bill_on === "2027-01-15", priceAgain.json);
   const page2 = (await pageText(`/account`, sess)).html;
   check("client sees the new step, note and price", page2.includes("Switch to a creator account") && page2.includes("Free pilot until 15 January"), page2.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 1500));
   check("client sees 1 of 7 done", /1 of 7/.test(page2));
