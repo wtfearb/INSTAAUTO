@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ADMIN_COOKIE, verifyAdminSession } from "@/lib/admin-session";
 
 /**
- * Admin pages and APIs need the admin password (HTTP Basic Auth). Everything else is public:
+ * Admin pages and APIs need the admin signed in: the cookie from /admin/login, or the password in a
+ * Basic Auth header (scripts and tests). Everything else is public:
  * the storefront (/, /p, /l, /checkout, /order), webhooks (signed), cron and worker
  * (CRON_SECRET), the Meta login callback (signed state) and the privacy pages.
  */
@@ -26,6 +28,7 @@ function constantTimeEqual(a: string, b: string): boolean {
 }
 
 export function isProtectedPath(pathname: string): boolean {
+  if (pathname === "/admin/login") return false;
   return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
@@ -45,7 +48,7 @@ export function isStorePath(pathname: string): boolean {
   return STORE_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (isStorePath(pathname) && process.env.STORE_ENABLED !== "1") {
     return new NextResponse("Not found", { status: 404 });
@@ -59,6 +62,10 @@ export function middleware(req: NextRequest) {
     if (process.env.NODE_ENV === "production") {
       return new NextResponse("ADMIN_PASSWORD is not configured", { status: 503 });
     }
+    return NextResponse.next();
+  }
+
+  if (await verifyAdminSession(req.cookies.get(ADMIN_COOKIE)?.value)) {
     return NextResponse.next();
   }
 
@@ -76,10 +83,14 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  return new NextResponse("Unauthorized", {
-    status: 401,
-    headers: { "WWW-Authenticate": 'Basic realm="INSTAAUTO Admin"' },
-  });
+  // Pages go to the login page. APIs answer 401 without asking the browser for its password box.
+  if (pathname.startsWith("/api/") && pathname !== "/api/auth/meta/start") {
+    return NextResponse.json({ ok: false, error: "Please sign in again." }, { status: 401 });
+  }
+  const login = req.nextUrl.clone();
+  login.pathname = "/admin/login";
+  login.search = "";
+  return NextResponse.redirect(login);
 }
 
 export const config = {

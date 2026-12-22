@@ -25,7 +25,7 @@ async function main() {
   });
   check("forged state is refused", (forged.headers.get("location") ?? "").includes("auth_error"));
   const startNoAuth = await fetch(`${APP}/api/auth/meta/start`, { redirect: "manual" });
-  check("starting the login needs the admin password", startNoAuth.status === 401, startNoAuth.status);
+  check("starting the login needs the admin password", startNoAuth.status === 307 && /\/admin\/login$/.test(startNoAuth.headers.get("location") ?? ""), startNoAuth.status);
   const start = await admin(`/api/auth/meta/start`);
   const startLoc = start.headers.get("location") ?? "";
   check(

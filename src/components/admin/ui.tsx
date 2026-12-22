@@ -9,6 +9,10 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
     ...init,
     headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
+  if (res.status === 401) {
+    // Signed out or the sign-in ran out: back to the login page, keeping the open tab.
+    window.location.assign(`/admin/login${window.location.hash}`);
+  }
   let json: any = null;
   try {
     json = await res.json();
