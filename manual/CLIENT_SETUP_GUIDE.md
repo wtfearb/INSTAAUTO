@@ -100,7 +100,7 @@ $$);
 
 ## 7. First run in /admin
 
-Open `https://DOMAIN/admin` (any username, password = `ADMIN_PASSWORD`).
+Open `https://DOMAIN/admin` and sign in on the login page with the `ADMIN_PASSWORD` value.
 
 1. **Settings**: press **Connect Instagram** and log in as the client's account. Fill store name, tagline, logo link,
    colour, support email and WhatsApp number. Keep pace at the default (10 a minute) or lower.

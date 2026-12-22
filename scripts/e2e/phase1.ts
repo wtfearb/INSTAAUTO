@@ -10,7 +10,7 @@ async function main() {
 
   console.log("Admin page");
   const noAuth = await fetch(`${APP}/admin`, { redirect: "manual" });
-  check("admin page needs the password", noAuth.status === 401, noAuth.status);
+  check("admin page needs the password", noAuth.status === 307 && /\/admin\/login$/.test(noAuth.headers.get("location") ?? ""), noAuth.status);
   const page = await admin(`/admin`);
   check("admin page loads with the password", page.status === 200 && page.text.includes("INSTAAUTO"), page.status);
   const noAuthApi = await fetch(`${APP}/api/admin/settings`);

@@ -48,6 +48,11 @@ export default function AdminApp({ notice, storeOn }: { notice: string | null; s
     window.history.replaceState(null, "", `#${k}`);
   }
 
+  async function signOut() {
+    await fetch("/api/admin-session", { method: "DELETE" }).catch(() => null);
+    window.location.assign("/admin/login");
+  }
+
   return (
     <div className="space-y-4">
       {notice && (
@@ -70,6 +75,9 @@ export default function AdminApp({ notice, storeOn }: { notice: string | null; s
             {t.label}
           </button>
         ))}
+        <button onClick={signOut} className="ml-auto px-3 py-2 text-sm text-zinc-400 hover:text-zinc-200">
+          Sign out
+        </button>
       </nav>
       {tab === "overview" && <OverviewTab storeOn={storeOn} />}
       {tab === "posts" && <PostsTab />}

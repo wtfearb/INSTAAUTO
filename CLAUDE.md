@@ -25,6 +25,7 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
   3. One at a time (they share the database): `npx tsx scripts/e2e/phase0.ts`, `phase1.ts`,
      `phase3.ts` (store off, `ALLOW_LOG_MAIL=1`), `phase5-flows.ts` (conversation DMs and the inbox tap check),
      `phase4.ts` (email; app started with `MAIL_MODE=resend` and Resend pointed at the stub, see the file header),
+     `phase6-admin-login.ts` (admin login page),
      `phase2.ts` (only with `STORE_ENABLED=1` and test payment values)
 - `npm run test:webhook` sends a signed sample webhook
 
@@ -37,6 +38,8 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
 - `src/lib/inbox-poller.ts` and `src/app/api/cron/poll-inbox`: the inbox tap check, run every minute. It reads button
   taps from the DM inbox, because Meta sends no webhooks while the app is unpublished
 - `src/lib/rule-engine.ts`, `funnel.ts`, `clients.ts`, `client-steps.ts`: automation rules, DM links, client setup
+- `src/middleware.ts`, `src/lib/admin-session.ts`: admin access. `/admin/login` sets a signed 7-day cookie; scripts and
+  tests may send the password as a Basic Auth header instead
 - `src/lib/payments/`: Razorpay, Cashfree and a stub (store is off unless `STORE_ENABLED=1`)
 - `src/db/`: pg pool and types. `supabase/migrations/`: numbered SQL migrations, 0001 to 0006 (0006 adds conversation DMs)
 - `manual/`: architecture, incidents (INC-01 to INC-10) and the client setup guide
