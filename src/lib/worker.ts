@@ -20,6 +20,11 @@ const RATE_LIMIT_BACKOFF_SECONDS = [4, 8, 16, 32, 64];
 /** Other transient errors: 15, 30, 60 seconds. */
 const GENERIC_BACKOFF_SECONDS = [15, 30, 60];
 
+/** Every sending route may run for 60 seconds; no new send starts after this many. */
+const SEND_WINDOW_MS = 45_000;
+/** Meta: this comment already has its one private reply. */
+const ALREADY_REPLIED = 10900;
+
 export interface DrainSummary {
   claimed: number;
   sent: number;
@@ -36,7 +41,7 @@ async function finishJob(
 ): Promise<void> {
   await withTransaction(async (client) => {
     await client.query(
-      `UPDATE outbound_jobs SET status = $2, last_error = $3, updated_at = NOW() WHERE id = $1`,
+      `UPDATE outbound_jobs SET status = $2, last_error = $3, sent_at = NULL, updated_at = NOW() WHERE id = $1`,
       [job.id, status, error]
     );
     if (job.job_type === "PRIVATE_REPLY" && job.payload.comment_id) {
@@ -56,53 +61,112 @@ async function reschedule(job: OutboundJobRow, seconds: number, error: string, k
          attempts = CASE WHEN $4 THEN attempts ELSE GREATEST(attempts - 1, 0) END,
          scheduled_for = NOW() + ($2 || ' seconds')::interval,
          last_error = $3,
+         sent_at = NULL,
          updated_at = NOW()
      WHERE id = $1`,
     [job.id, String(seconds), error, keepAttempt]
   );
 }
 
-interface PaceCounters {
-  lastMinute: number;
-  lastHourDms: number;
-  perRuleLastHour: Map<string, number>;
+interface PaceLimits {
+  perMin: number;
+  perHour: number;
 }
 
-async function loadCounters(tenantId: string): Promise<PaceCounters> {
-  const [minRes, hourRes, ruleRes] = await Promise.all([
-    query<{ cnt: string }>(
-      `SELECT COUNT(*)::text AS cnt FROM outbound_jobs
-       WHERE tenant_id = $1 AND status = 'SENT' AND sent_at >= NOW() - INTERVAL '60 seconds'`,
-      [tenantId]
-    ),
-    query<{ cnt: string }>(
-      `SELECT COUNT(*)::text AS cnt FROM outbound_jobs
-       WHERE tenant_id = $1 AND status = 'SENT' AND job_type IN ('PRIVATE_REPLY', 'DM_REPLY')
-         AND sent_at >= NOW() - INTERVAL '60 minutes'`,
-      [tenantId]
-    ),
-    query<{ rule_id: string; cnt: string }>(
-      `SELECT payload->>'rule_id' AS rule_id, COUNT(*)::text AS cnt FROM outbound_jobs
-       WHERE tenant_id = $1 AND status = 'SENT' AND job_type = 'PRIVATE_REPLY'
-         AND sent_at >= NOW() - INTERVAL '60 minutes' AND payload ? 'rule_id'
-       GROUP BY 1`,
-      [tenantId]
-    ),
-  ]);
-  return {
-    lastMinute: Number(minRes.rows[0]?.cnt ?? "0"),
-    lastHourDms: Number(hourRes.rows[0]?.cnt ?? "0"),
-    perRuleLastHour: new Map(ruleRes.rows.map((r) => [r.rule_id, Number(r.cnt)])),
-  };
+/**
+ * Takes one place inside the pace limits, or says how long to wait. Several senders can run at
+ * once (webhook, both checks, the queue worker), so the places are counted in the database under
+ * a lock: sent_at is stamped here, before the send, and cleared again if the message didn't go.
+ */
+async function reserveSlot(job: OutboundJobRow, limits: PaceLimits): Promise<{ wait: number; reason: string } | null> {
+  return withTransaction(async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`pace:${job.tenant_id}`]);
+    const ruleId = job.job_type === "PRIVATE_REPLY" ? (job.payload.rule_id ?? null) : null;
+    const used = (
+      await client.query<{ minute: number; dms: number; rule: number }>(
+        `SELECT COUNT(*) FILTER (WHERE sent_at >= NOW() - INTERVAL '60 seconds')::int AS minute,
+                COUNT(*) FILTER (WHERE job_type IN ('PRIVATE_REPLY', 'DM_REPLY'))::int AS dms,
+                COUNT(*) FILTER (WHERE job_type = 'PRIVATE_REPLY' AND payload->>'rule_id' = $2)::int AS rule
+         FROM outbound_jobs
+         WHERE tenant_id = $1 AND status IN ('SENT', 'PROCESSING') AND sent_at >= NOW() - INTERVAL '60 minutes'`,
+        [job.tenant_id, ruleId]
+      )
+    ).rows[0]!;
+    if (used.minute >= limits.perMin) return { wait: 20, reason: `Pace limit ${limits.perMin}/min reached; waiting` };
+    if (job.job_type !== "PUBLIC_COMMENT_REPLY" && used.dms >= limits.perHour) {
+      return { wait: 120, reason: `Hourly limit ${limits.perHour}/hour reached; waiting` };
+    }
+    if (ruleId) {
+      const cap = (
+        await client.query<{ max_per_hour: number | null }>(`SELECT max_per_hour FROM automation_rules WHERE id = $1`, [ruleId])
+      ).rows[0]?.max_per_hour;
+      if (cap && used.rule >= cap) return { wait: 120, reason: `Campaign limit ${cap}/hour reached; waiting` };
+    }
+    await client.query(`UPDATE outbound_jobs SET sent_at = NOW() WHERE id = $1`, [job.id]);
+    return null;
+  });
 }
 
-export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
+async function markSent(job: OutboundJobRow): Promise<void> {
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE outbound_jobs SET status = 'SENT', sent_at = NOW(), last_error = NULL, updated_at = NOW()
+       WHERE id = $1`,
+      [job.id]
+    );
+    if (job.job_type === "PRIVATE_REPLY" && job.payload.comment_id) {
+      await client.query(
+        `UPDATE comments SET status = 'SENT', reason = NULL, updated_at = NOW()
+         WHERE tenant_id = $1 AND comment_id = $2`,
+        [job.tenant_id, job.payload.comment_id]
+      );
+    }
+    const laterFlowMessage = job.payload.kind === "FLOW_STEP" && (job.payload.seq ?? 0) > 0;
+    if (job.job_type !== "PUBLIC_COMMENT_REPLY" && !laterFlowMessage) {
+      await logFunnelEvent(
+        {
+          tenantId: job.tenant_id,
+          kind: job.payload.kind === "FOLLOWUP" || job.payload.kind === "FLOW_STEP" ? "FOLLOWUP_SENT" : "DM_SENT",
+          ruleId: job.payload.rule_id ?? null,
+          linkToken: job.payload.link_token ?? null,
+        },
+        client
+      );
+    }
+  });
+}
+
+/**
+ * Sends what is due and keeps going until nothing is due soon, so a queue longer than one batch
+ * and messages after a pause go out now instead of at the next scheduled run. Messages held back
+ * by a pace limit or by "pause sending" are left for that run.
+ */
+export async function sendDueMessages(deadline = Date.now() + SEND_WINDOW_MS): Promise<void> {
+  for (;;) {
+    await drainOutboundJobs(10, deadline);
+    const next = (
+      await query<{ ms: number | null }>(
+        `SELECT (EXTRACT(EPOCH FROM MIN(scheduled_for) - NOW()) * 1000)::float8 AS ms FROM outbound_jobs
+         WHERE status = 'PENDING'
+           AND (scheduled_for <= NOW() OR last_error IS NULL
+                OR last_error !~ '^((Pace|Hourly|Campaign) limit|Sending is paused)')`
+      )
+    ).rows[0]?.ms;
+    if (next === null || next === undefined) return;
+    const wait = Math.max(next, 100);
+    if (Date.now() + wait >= deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
+/** One batch. Jobs not started by the deadline go back to the queue untouched. */
+export async function drainOutboundJobs(limit = 10, deadline = Date.now() + SEND_WINDOW_MS): Promise<DrainSummary> {
   const claimedJobs = await withTransaction(async (client) => {
     // Bug fix: the sweeper used to put EVERY stuck job back to PENDING, so a public reply that
     // had already gone out was posted again. A second private reply to the same comment is
     // refused by Meta, so only those are safe to retry; the rest wait for a human.
     await client.query(
-      `UPDATE outbound_jobs SET status = 'PENDING', updated_at = NOW()
+      `UPDATE outbound_jobs SET status = 'PENDING', sent_at = NULL, updated_at = NOW()
        WHERE status = 'PROCESSING' AND job_type = 'PRIVATE_REPLY'
          AND updated_at < NOW() - INTERVAL '5 minutes'`
     );
@@ -151,9 +215,18 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
 
   const tenantCache = new Map<string, TenantRow>();
   const settingsCache = new Map<string, TenantSettingsRow>();
-  const counters = new Map<string, PaceCounters>();
 
-  for (const job of claimedJobs) {
+  for (const [i, job] of claimedJobs.entries()) {
+    if (Date.now() >= deadline) {
+      const left = claimedJobs.slice(i).map((j) => j.id);
+      await query(
+        `UPDATE outbound_jobs SET status = 'PENDING', attempts = GREATEST(attempts - 1, 0), updated_at = NOW()
+         WHERE id = ANY($1::uuid[])`,
+        [left]
+      );
+      summary.deferred += left.length;
+      break;
+    }
     let tenant = tenantCache.get(job.tenant_id);
     if (!tenant) {
       tenant = (await query<TenantRow>(`SELECT * FROM tenants WHERE id = $1`, [job.tenant_id])).rows[0];
@@ -175,44 +248,11 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
       settings = await getSettings(tenant.id);
       settingsCache.set(tenant.id, settings);
     }
-    let c = counters.get(tenant.id);
-    if (!c) {
-      c = await loadCounters(tenant.id);
-      counters.set(tenant.id, c);
-    }
 
     if (settings.paused) {
       await reschedule(job, 60, "Sending is paused in settings", false);
       summary.deferred += 1;
       continue;
-    }
-
-    const perMin = Math.min(settings.pace_per_min, tenant.rate_limit_per_min, HARD_RATE_LIMIT_PER_MIN);
-    const perHour = Math.min(settings.pace_per_hour, HARD_RATE_LIMIT_PER_HOUR);
-    if (c.lastMinute >= perMin) {
-      await reschedule(job, 20, `Pace limit ${perMin}/min reached; waiting`, false);
-      summary.deferred += 1;
-      continue;
-    }
-    const isDm = job.job_type === "PRIVATE_REPLY" || job.job_type === "DM_REPLY";
-    if (isDm && c.lastHourDms >= perHour) {
-      await reschedule(job, 120, `Hourly limit ${perHour}/hour reached; waiting`, false);
-      summary.deferred += 1;
-      continue;
-    }
-    const ruleId = job.payload.rule_id;
-    if (job.job_type === "PRIVATE_REPLY" && ruleId) {
-      const ruleCap = (
-        await query<{ max_per_hour: number | null }>(
-          `SELECT max_per_hour FROM automation_rules WHERE id = $1`,
-          [ruleId]
-        )
-      ).rows[0]?.max_per_hour;
-      if (ruleCap && (c.perRuleLastHour.get(ruleId) ?? 0) >= ruleCap) {
-        await reschedule(job, 120, `Campaign limit ${ruleCap}/hour reached; waiting`, false);
-        summary.deferred += 1;
-        continue;
-      }
     }
 
     // Flow steps: message N waits for message N-1 of the same step, so the person reads them
@@ -239,12 +279,45 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
       }
     }
 
+    // "Sent you a DM!" must be true: the public reply waits for the DM to the same comment.
+    if (job.job_type === "PUBLIC_COMMENT_REPLY") {
+      const dm = (
+        await query<{ status: string; wait: number }>(
+          `SELECT status, GREATEST(CEIL(EXTRACT(EPOCH FROM scheduled_for - NOW())), 3)::int AS wait
+           FROM outbound_jobs
+           WHERE tenant_id = $1 AND job_type = 'PRIVATE_REPLY' AND recipient_ref = $2
+           ORDER BY created_at DESC LIMIT 1`,
+          [job.tenant_id, job.recipient_ref]
+        )
+      ).rows[0];
+      if (dm && dm.status !== "SENT") {
+        if (dm.status === "PENDING" || dm.status === "PROCESSING") {
+          await reschedule(job, dm.wait, "Waiting for the DM to this comment", false);
+          summary.deferred += 1;
+        } else {
+          await finishJob(job, "FAILED", "Not posted, because the DM to this comment was not sent");
+          summary.failed += 1;
+        }
+        continue;
+      }
+    }
+
     let accessToken: string;
     try {
       accessToken = decryptToken(tenant.access_token_enc);
     } catch (err) {
       await finishJob(job, "FAILED", err instanceof Error ? err.message : "Token decryption failed");
       summary.failed += 1;
+      continue;
+    }
+
+    const full = await reserveSlot(job, {
+      perMin: Math.min(settings.pace_per_min, tenant.rate_limit_per_min, HARD_RATE_LIMIT_PER_MIN),
+      perHour: Math.min(settings.pace_per_hour, HARD_RATE_LIMIT_PER_HOUR),
+    });
+    if (full) {
+      await reschedule(job, full.wait, full.reason, false);
+      summary.deferred += 1;
       continue;
     }
 
@@ -263,41 +336,18 @@ export async function drainOutboundJobs(limit = 10): Promise<DrainSummary> {
         await sendPublicCommentReply(accessToken, job.recipient_ref, job.payload.text);
       }
 
-      await withTransaction(async (client) => {
-        await client.query(
-          `UPDATE outbound_jobs SET status = 'SENT', sent_at = NOW(), last_error = NULL, updated_at = NOW()
-           WHERE id = $1`,
-          [job.id]
-        );
-        if (job.job_type === "PRIVATE_REPLY" && job.payload.comment_id) {
-          await client.query(
-            `UPDATE comments SET status = 'SENT', reason = NULL, updated_at = NOW()
-             WHERE tenant_id = $1 AND comment_id = $2`,
-            [tenant.id, job.payload.comment_id]
-          );
-        }
-        const laterFlowMessage = job.payload.kind === "FLOW_STEP" && (job.payload.seq ?? 0) > 0;
-        if (job.job_type !== "PUBLIC_COMMENT_REPLY" && !laterFlowMessage) {
-          await logFunnelEvent(
-            {
-              tenantId: tenant.id,
-              kind: job.payload.kind === "FOLLOWUP" || job.payload.kind === "FLOW_STEP" ? "FOLLOWUP_SENT" : "DM_SENT",
-              ruleId: job.payload.rule_id ?? null,
-              linkToken: job.payload.link_token ?? null,
-            },
-            client
-          );
-        }
-      });
-      c.lastMinute += 1;
-      if (isDm) c.lastHourDms += 1;
-      if (job.job_type === "PRIVATE_REPLY" && ruleId) {
-        c.perRuleLastHour.set(ruleId, (c.perRuleLastHour.get(ruleId) ?? 0) + 1);
-      }
+      await markSent(job);
       summary.sent += 1;
     } catch (err) {
       if (err instanceof MetaApiError) {
         const errDesc = `Meta error code=${err.code ?? "unknown"} subcode=${err.subcode ?? "none"}: ${err.message}`;
+
+        // An earlier try got no clear answer, and Meta now says the reply is there: it was sent.
+        if (err.code === ALREADY_REPLIED && job.job_type === "PRIVATE_REPLY" && job.attempts > 1) {
+          await markSent(job);
+          summary.sent += 1;
+          continue;
+        }
 
         if (err.code === 190) {
           await query(`UPDATE tenants SET token_status = 'EXPIRED', updated_at = NOW() WHERE id = $1`, [
