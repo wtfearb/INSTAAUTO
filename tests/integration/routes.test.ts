@@ -45,6 +45,15 @@ describe("saving a campaign", () => {
       assert.match(res.json.error, words);
     }
   });
+  it("counts the link that is added by itself when the text has no {link}", async () => {
+    const text = "క".repeat(320); // 960 bytes: fits alone, not with a link after it
+    const make = async (b: object) => (await createRule(req("POST", { ...BASE, dm_text: text, ...b }))).status;
+    assert.equal(await make({}), 201);
+    assert.equal(await make({ destination_url: "https://shop.example/" }), 400);
+    const r = await campaign({ dm_text: text });
+    assert.equal((await edit(r.id, { destination_url: "https://shop.example/" })).status, 400);
+    assert.equal((await edit(r.id, { is_active: false })).status, 200);
+  });
   it("good edits still work", async () => {
     const r = await campaign();
     assert.equal((await edit(r.id, { is_active: false })).json.rule.is_active, false);

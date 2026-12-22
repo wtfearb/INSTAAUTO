@@ -2,24 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
 import { parseFlow } from "@/lib/flow";
+import { checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
 import { getPrimaryTenant } from "@/lib/tenant";
-import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
+import { bool, destination, errorResponse, InputError, int, isoDate, requireId, str, uuidOrNull } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function onOff(v: unknown, field: string): boolean {
+  const b = bool(v, field);
+  if (b === null) throw new InputError(`${field} must be true or false`);
+  return b;
+}
+
+const PLAIN_DM_PARTS = ["dm_text", "followup_text", "quick_reply_label", "destination_url", "product_id", "flow"];
+
 const EDITABLE: Record<string, (v: unknown) => unknown> = {
   name: (v) => str(v, "name", { max: 80 }) ?? "",
-  is_active: (v) => bool(v, "is_active"),
-  auto_send: (v) => bool(v, "auto_send"),
-  once_per_user: (v) => bool(v, "once_per_user"),
-  match_type: (v) => {
-    const m = str(v, "match_type", { required: true })!;
-    if (!["EXACT", "CONTAINS", "STARTS_WITH", "REGEX", "ANY"].includes(m)) {
-      throw new InputError("match_type is not valid");
-    }
-    return m;
-  },
+  is_active: (v) => onOff(v, "is_active"),
+  auto_send: (v) => onOff(v, "auto_send"),
+  once_per_user: (v) => onOff(v, "once_per_user"),
+  match_type: parseMatchType,
   trigger_keyword: (v) => str(v, "trigger_keyword", { max: 200 }),
   dm_text: (v) => str(v, "dm_text", { max: 900, required: true }),
   followup_text: (v) => str(v, "followup_text", { max: 900 }),
@@ -34,16 +37,36 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
 
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
-    const { id } = await context.params;
+    const id = requireId((await context.params).id);
     const tenant = await getPrimaryTenant();
     const body = (await req.json()) as Record<string, unknown>;
-    const sets: string[] = [];
-    const vals: unknown[] = [id, tenant?.id ?? null];
+    const changes: Partial<AutomationRuleRow> = {};
     for (const [key, parse] of Object.entries(EDITABLE)) {
-      if (key in body) {
-        vals.push(parse(body[key]));
-        sets.push(`${key} = $${vals.length}`);
-      }
+      if (key in body) Object.assign(changes, { [key]: parse(body[key]) });
+    }
+    const flow = "flow" in body ? (body.flow === null ? null : parseFlow(body.flow)) : undefined;
+
+    // Check the campaign as it will be after the edit, but only the parts this edit touches, so
+    // an older campaign can still be switched off.
+    const current = (
+      await query<AutomationRuleRow>(`SELECT * FROM automation_rules WHERE id = $1 AND tenant_id = $2`, [id, tenant?.id ?? null])
+    ).rows[0];
+    if (!current || !tenant) {
+      return NextResponse.json({ ok: false, error: "Campaign not found" }, { status: 404 });
+    }
+    const next = { ...current, ...changes };
+    if ("match_type" in changes || "trigger_keyword" in changes) {
+      changes.trigger_keyword = checkKeyword(next.match_type, next.trigger_keyword);
+    }
+    const plain = flow === undefined ? !current.flow : flow === null;
+    if (plain && PLAIN_DM_PARTS.some((k) => k in body)) checkPlainDm(next);
+    if ("product_id" in changes) await checkProduct(next.product_id, tenant.id);
+
+    const sets: string[] = [];
+    const vals: unknown[] = [id, tenant.id];
+    for (const [key, value] of Object.entries(changes)) {
+      vals.push(value);
+      sets.push(`${key} = $${vals.length}`);
     }
     if (Array.isArray(body.public_reply_variants)) {
       vals.push(
@@ -53,9 +76,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       );
       sets.push(`public_reply_variants = $${vals.length}::jsonb`);
     }
-    if ("flow" in body) {
+    if (flow !== undefined) {
       // null turns the campaign back into a plain first DM.
-      vals.push(body.flow === null ? null : JSON.stringify(parseFlow(body.flow)));
+      vals.push(flow === null ? null : JSON.stringify(flow));
       sets.push(`flow = $${vals.length}::jsonb`);
     }
     if (sets.length === 0) throw new InputError("Nothing to change");
@@ -75,14 +98,19 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
 }
 
 export async function DELETE(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  const tenant = await getPrimaryTenant();
-  const res = await query<{ id: string }>(
-    `DELETE FROM automation_rules WHERE id = $1 AND tenant_id = $2 RETURNING id`,
-    [id, tenant?.id ?? null]
-  );
-  if (res.rows.length === 0) {
-    return NextResponse.json({ ok: false, error: "Campaign not found" }, { status: 404 });
+  try {
+    const id = requireId((await context.params).id);
+    const tenant = await getPrimaryTenant();
+    const res = await query<{ id: string }>(
+      `DELETE FROM automation_rules WHERE id = $1 AND tenant_id = $2 RETURNING id`,
+      [id, tenant?.id ?? null]
+    );
+    if (res.rows.length === 0) {
+      return NextResponse.json({ ok: false, error: "Campaign not found" }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true, deletedId: id });
+  } catch (err) {
+    const { status, body } = errorResponse(err);
+    return NextResponse.json(body, { status });
   }
-  return NextResponse.json({ ok: true, deletedId: id });
 }

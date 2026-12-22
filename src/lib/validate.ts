@@ -1,6 +1,8 @@
 /** Small input validators (no extra dependencies). Each throws InputError with a readable message. */
 export class InputError extends Error {}
 
+export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export function str(v: unknown, field: string, opts: { max?: number; required?: boolean } = {}): string | null {
   if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) {
     if (opts.required) throw new InputError(`${field} is required`);
@@ -53,8 +55,15 @@ export function httpsUrl(v: unknown, field: string): string | null {
 export function uuidOrNull(v: unknown, field: string): string | null {
   const s = str(v, field);
   if (!s) return null;
-  if (!/^[0-9a-f-]{36}$/i.test(s)) throw new InputError(`${field} is not a valid id`);
+  if (!UUID.test(s)) throw new InputError(`${field} is not a valid id`);
   return s;
+}
+
+/** The id in an address like /api/rules/<id>. */
+export function requireId(v: unknown): string {
+  const id = uuidOrNull(v, "This");
+  if (!id) throw new InputError("The id is missing");
+  return id;
 }
 
 export function slug(v: unknown, field: string): string {
@@ -80,8 +89,10 @@ export function destination(v: unknown, field: string): string | null {
   if (!s) return null;
   if (/^\+?[\d\s()-]{8,20}$/.test(s)) {
     const digits = s.replace(/\D/g, "");
-    if (digits.length < 10 || digits.length > 15) {
-      throw new InputError(`${field}: a WhatsApp number needs its country code, like 91 98765 43210`);
+    // An Indian mobile number on its own: wa.me would open a chat with another country's number.
+    const noCountryCode = !s.startsWith("+") && /^0?[6-9]\d{9}$/.test(digits);
+    if (digits.length < 10 || digits.length > 15 || noCountryCode) {
+      throw new InputError(`${field}: a WhatsApp number needs its country code, like +91 98765 43210`);
     }
     return `https://wa.me/${digits}`;
   }

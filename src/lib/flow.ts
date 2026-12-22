@@ -7,16 +7,19 @@
  *   the person answers, so the first step must be a single message with no pause.
  * - Later steps are sent after a tap, which opens the 24-hour window, so they may hold several.
  * - Button message: text up to 640 characters, 1 to 3 buttons.
+ * - Plain text: up to 1000 bytes (UTF-8). A Hindi or Telugu letter takes 3, an emoji 4.
  * - Cards (generic template): 1 to 10 cards, title and subtitle up to 80 each, up to 3 buttons.
  * - Quick replies: up to 13, 20 characters each; the phone app shows them, the web may not.
  * - Card pictures must be on a host Instagram accepts (a placeholder service was refused).
  */
-import { InputError, safeDestination } from "@/lib/validate";
+import { InputError, safeDestination, UUID } from "@/lib/validate";
 
 export const FLOW_LIMITS = {
   steps: 20,
   blocksPerStep: 6,
   textMax: 640,
+  /** Plain text and text with quick replies: counted in bytes, not letters. */
+  textMaxBytes: 1000,
   buttonsMax: 3,
   buttonTitleMax: 20,
   quickRepliesMax: 13,
@@ -92,6 +95,31 @@ function text(v: unknown, where: string, max: number, required = true): string |
   return s || undefined;
 }
 
+/** The longest a text can get once {name} (Instagram allows 30 letters) and {link} are filled in. */
+function longest(s: string): string {
+  return s
+    .replaceAll("{name}", `@${"x".repeat(30)}`)
+    .replaceAll("{username}", "x".repeat(30))
+    .replaceAll("{link}", "x".repeat(80));
+}
+
+function fitsLetters(s: string | undefined, where: string, max: number): void {
+  const n = longest(s ?? "").length;
+  if (n > max) {
+    throw new InputError(`${where} can reach ${n} characters once the name or link is filled in; Instagram allows ${max}`);
+  }
+}
+
+/** Refuses plain text that Instagram would refuse at send time. */
+export function fitsPlainText(s: string | null | undefined, where: string): void {
+  const n = Buffer.byteLength(longest(s ?? ""), "utf8");
+  if (n > FLOW_LIMITS.textMaxBytes) {
+    throw new InputError(
+      `${where} is too long for one Instagram message (${n} of ${FLOW_LIMITS.textMaxBytes}). Hindi, Telugu and similar letters count as 3, emoji as 4.`
+    );
+  }
+}
+
 function httpsUrl(v: unknown, where: string): string {
   const s = text(v, where, 1000)!;
   const safe = safeDestination(s);
@@ -144,9 +172,12 @@ function parseBlock(raw: unknown, where: string): FlowBlock {
           next: text(o.next, `${where} quick reply ${i + 1} next step`, FLOW_LIMITS.stepIdMax)!,
         };
       });
+      const words = text(b.text, `${where} text`, FLOW_LIMITS.textMax)!;
+      if (buttons) fitsLetters(words, `${where} text`, FLOW_LIMITS.textMax);
+      else fitsPlainText(words, `${where} text`);
       return {
         type: "text",
-        text: text(b.text, `${where} text`, FLOW_LIMITS.textMax)!,
+        text: words,
         ...(buttons ? { buttons } : {}),
         ...(quick_replies.length ? { quick_replies } : {}),
       };
@@ -165,8 +196,11 @@ function parseBlock(raw: unknown, where: string): FlowBlock {
           const subtitle = text(o.subtitle, `${where} card ${i + 1} subtitle`, FLOW_LIMITS.cardSubtitleMax, false);
           const image_url = o.image_url ? httpsUrl(o.image_url, `${where} card ${i + 1} picture`) : undefined;
           const buttons = parseButtons(o.buttons, `${where} card ${i + 1}`);
+          const title = text(o.title, `${where} card ${i + 1} title`, FLOW_LIMITS.cardTitleMax)!;
+          fitsLetters(title, `${where} card ${i + 1} title`, FLOW_LIMITS.cardTitleMax);
+          fitsLetters(subtitle, `${where} card ${i + 1} subtitle`, FLOW_LIMITS.cardSubtitleMax);
           return {
-            title: text(o.title, `${where} card ${i + 1} title`, FLOW_LIMITS.cardTitleMax)!,
+            title,
             ...(subtitle ? { subtitle } : {}),
             ...(image_url ? { image_url } : {}),
             ...(buttons ? { buttons } : {}),
@@ -256,7 +290,7 @@ export function parseStepPayload(payload: string | null | undefined): { ruleId: 
   if (i <= 0) return null;
   const ruleId = rest.slice(0, i);
   const stepId = rest.slice(i + 1);
-  if (!/^[0-9a-f-]{36}$/i.test(ruleId) || !STEP_ID.test(stepId)) return null;
+  if (!UUID.test(ruleId) || !STEP_ID.test(stepId)) return null;
   return { ruleId, stepId };
 }
 
@@ -345,7 +379,7 @@ export async function buildStepMessages(flow: Flow, stepId: string, ctx: BuildCo
       let body = fill(b.text, ctx.username);
       if (body.includes("{link}")) {
         const l = await campaignLinkOnce();
-        body = body.replaceAll("{link}", l ?? "");
+        body = body.replaceAll("{link}", l ?? "").trim();
         if (l) tokens.push(l);
       }
       const buttons = await metaButtons(b.buttons, tokens);

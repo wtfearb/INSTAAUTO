@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
-import type { AutomationRuleRow, MatchType } from "@/db/types";
+import type { AutomationRuleRow } from "@/db/types";
 import { describeMessage, parseFlow, type Flow } from "@/lib/flow";
+import { checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
 import { getPrimaryTenant } from "@/lib/tenant";
 import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const VALID_MATCH_TYPES = new Set<MatchType>(["EXACT", "CONTAINS", "STARTS_WITH", "REGEX", "ANY"]);
 
 export async function GET() {
   const tenant = await getPrimaryTenant();
@@ -27,17 +26,8 @@ export async function POST(req: NextRequest) {
       throw new InputError("Connect the Instagram account first");
     }
     const b = (await req.json()) as Record<string, unknown>;
-    const matchType = (str(b.match_type, "match_type") ?? "CONTAINS") as MatchType;
-    if (!VALID_MATCH_TYPES.has(matchType)) throw new InputError("match_type is not valid");
-    const keyword = str(b.trigger_keyword, "trigger_keyword", { max: 200 });
-    if (matchType !== "ANY" && !keyword) throw new InputError("Add a keyword, or choose 'any comment'");
-    if (matchType === "REGEX" && keyword) {
-      try {
-        new RegExp(keyword, "i");
-      } catch {
-        throw new InputError("The pattern is not a valid regular expression");
-      }
-    }
+    const matchType = parseMatchType(b.match_type ?? "CONTAINS");
+    const keyword = checkKeyword(matchType, str(b.trigger_keyword, "trigger_keyword", { max: 200 }));
     // A conversation flow (buttons, cards, steps) replaces the plain first DM when given.
     const flow = b.flow === undefined || b.flow === null ? null : parseFlow(b.flow);
     const dmText = flow
@@ -45,16 +35,19 @@ export async function POST(req: NextRequest) {
       : str(b.dm_text, "dm_text", { required: true, max: 900 })!;
     const followup = flow ? null : str(b.followup_text, "followup_text", { max: 900 });
     const quickLabel = str(b.quick_reply_label, "quick_reply_label", { max: 20 });
-    if (!flow && followup && !quickLabel) throw new InputError("Add a button label (up to 20 characters) for the follow-up");
     const variants = Array.isArray(b.public_reply_variants)
       ? b.public_reply_variants
           .map((v) => str(v, "public reply", { max: 300 }))
           .filter((v): v is string => Boolean(v))
       : [];
     const productId = uuidOrNull(b.product_id, "product_id");
-    if (productId) {
-      const p = await query(`SELECT 1 FROM products WHERE id = $1 AND tenant_id = $2`, [productId, tenant.id]);
-      if (p.rows.length === 0) throw new InputError("That product does not exist");
+    await checkProduct(productId, tenant.id);
+    const destinationUrl = destination(b.destination_url, "Where buyers go");
+    if (!flow) {
+      checkPlainDm({
+        dm_text: dmText, followup_text: followup, quick_reply_label: quickLabel,
+        destination_url: destinationUrl, product_id: productId,
+      });
     }
 
     const res = await query<AutomationRuleRow>(
@@ -68,7 +61,7 @@ export async function POST(req: NextRequest) {
         tenant.id,
         str(b.name, "name", { max: 80 }) ?? "",
         str(b.media_id, "media_id", { max: 64 }),
-        keyword ?? "*",
+        keyword,
         matchType,
         dmText,
         followup,
@@ -81,7 +74,7 @@ export async function POST(req: NextRequest) {
         isoDate(b.starts_at, "starts_at"),
         isoDate(b.ends_at, "ends_at"),
         bool(b.is_active, "is_active") ?? true,
-        destination(b.destination_url, "Where buyers go"),
+        destinationUrl,
         flow ? JSON.stringify(flow) : null,
       ]
     );

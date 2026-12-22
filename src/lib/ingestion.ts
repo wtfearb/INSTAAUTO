@@ -12,6 +12,7 @@ import { buildStepMessages, describeMessage, parseStepPayload, stepForTapText, t
 import { randomUUID } from "node:crypto";
 import { evaluateRules, pickPublicReplyVariant } from "@/lib/rule-engine";
 import { getSettings, isAllowedAccount } from "@/lib/tenant";
+import { UUID } from "@/lib/validate";
 
 export { ensureDefaultTenantSeeded } from "@/lib/tenant";
 
@@ -590,7 +591,7 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
     // Bug fix: a "YES" reply or a tap on the quick reply used to get no answer.
     let followupRuleId: string | null = null;
     const qp = input.quickReplyPayload ?? "";
-    if (/^RULE:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(qp)) {
+    if (qp.startsWith("RULE:") && UUID.test(qp.slice(5))) {
       followupRuleId = qp.slice("RULE:".length);
     } else if (plainButtonRuleId) {
       followupRuleId = plainButtonRuleId;

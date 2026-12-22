@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { OutboundJobRow } from "@/db/types";
+import { errorResponse, requireId } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Bug fix: retry is refused for jobs that already went out (it used to repost public replies). */
 export async function POST(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
+  let id: string;
+  try {
+    id = requireId((await context.params).id);
+  } catch (err) {
+    const { status, body } = errorResponse(err);
+    return NextResponse.json(body, { status });
+  }
   const res = await query<OutboundJobRow>(
     `UPDATE outbound_jobs
      SET status = 'PENDING', scheduled_for = NOW(), attempts = 0, last_error = NULL, updated_at = NOW()

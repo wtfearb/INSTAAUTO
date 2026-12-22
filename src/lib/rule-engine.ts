@@ -34,17 +34,19 @@ export function doesRuleMatch(
   }
 
   const normalizedText = rawText.toLowerCase();
-  const normalizedKeyword = rule.trigger_keyword.trim().toLowerCase();
+  const wholeKeyword = rule.trigger_keyword.trim().toLowerCase();
+  // "link, price" means either word. The whole text still counts, for a phrase with a comma in it.
+  const keywords = [wholeKeyword, ...wholeKeyword.split(",").map((k) => k.trim())].filter((k) => /[^\s,]/.test(k));
 
   switch (rule.match_type) {
     case "ANY":
       return true;
     case "EXACT":
-      return normalizedText === normalizedKeyword;
+      return keywords.includes(normalizedText);
     case "STARTS_WITH":
-      return normalizedKeyword.length > 0 && normalizedText.startsWith(normalizedKeyword);
+      return keywords.some((k) => normalizedText.startsWith(k));
     case "CONTAINS":
-      return normalizedKeyword.length > 0 && normalizedText.includes(normalizedKeyword);
+      return keywords.some((k) => normalizedText.includes(k));
     case "REGEX": {
       if (!rule.trigger_keyword.trim()) {
         return false;

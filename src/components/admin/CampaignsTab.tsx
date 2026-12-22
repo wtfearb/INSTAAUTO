@@ -244,7 +244,7 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
               </select>
             </Field>
             {form.match_type !== "ANY" && (
-              <Field label="Keyword" hint="Not case-sensitive. Separate several with commas if your pattern allows.">
+              <Field label="Keyword" hint="Not case-sensitive. For several, put commas between them: link, price">
                 <input className={inputCls} value={form.trigger_keyword} onChange={(e) => set("trigger_keyword", e.target.value)} placeholder="link" />
               </Field>
             )}
