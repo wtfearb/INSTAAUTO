@@ -2,6 +2,7 @@ import { query, withTransaction } from "@/db/client";
 import type { OutboundJobRow, TenantRow, TenantSettingsRow } from "@/db/types";
 import { decryptToken } from "@/lib/crypto";
 import { logFunnelEvent } from "@/lib/funnel";
+import { sendForNewerComment } from "@/lib/ingestion";
 import { alertOwner, chatRefused, endHold, reserveSlot, tooFast, WAITING_PATTERN } from "@/lib/limits";
 import {
   MetaApiError,
@@ -373,7 +374,8 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
           continue;
         }
 
-        if (err.httpStatus >= 500 || UNCLEAR.has(err.code ?? 0)) {
+        const unclear = err.httpStatus >= 500 || UNCLEAR.has(err.code ?? 0);
+        if (unclear) {
           const delay = GENERIC_BACKOFF_SECONDS[job.attempts - 1];
           if (delay !== undefined && job.job_type === "PRIVATE_REPLY") {
             await reschedule(job, delay, errDesc, true);
@@ -389,6 +391,10 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
 
         await finishJob(job, "FAILED", errDesc);
         summary.failed += 1;
+        const aboutThisComment = !unclear && err.code !== ALREADY_REPLIED && err.subcode !== CHAT_REFUSED;
+        if (aboutThisComment && job.job_type === "PRIVATE_REPLY" && job.payload.igsid && job.payload.rule_id) {
+          await sendForNewerComment(tenant, job.payload.igsid, job.payload.rule_id);
+        }
         continue;
       }
 

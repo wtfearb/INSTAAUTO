@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { pollInbox } from "@/lib/inbox-poller";
 import { pollTenant } from "@/lib/poller";
-import { campaign, comment, commentRow, db, dm, IG, jobs, meta, NEXT_NEXT, rows, send, tenant, useTestApp } from "./setup";
+import { campaign, comment, commentRow, db, dm, IG, jobs, meta, NEXT_NEXT, rows, send, sendAll, tenant, useTestApp } from "./setup";
 
 useTestApp();
 const tap = (rule: { id: string }, step: string) => `F:${rule.id}:${step}`;
@@ -55,6 +55,79 @@ describe("comments", () => {
     await campaign({ once_per_user: false });
     assert.equal((await comment("c1", "p1")).status, "enqueued");
     assert.equal((await comment("c2", "p1")).status, "enqueued");
+  });
+});
+
+describe("comments the shop already answered by hand", () => {
+  /** One post whose comments Meta lists as given; `refuseReplies` is an account that can't list replies. */
+  const post = (comments: object[], refuseReplies = false) => {
+    meta.answer = (c) => {
+      if (c.path.includes("/post1/comments")) {
+        if (refuseReplies && decodeURIComponent(c.path).includes("replies")) {
+          return { status: 400, body: { error: { message: "Please reduce the amount of data", code: 1 } } };
+        }
+        return { body: { data: comments } };
+      }
+      if (c.path.includes("/media")) return { body: { data: [{ id: "post1", comments_count: comments.length }] } };
+    };
+  };
+  const written = (id: string, person: string, repliers: string[] = []) => ({
+    id, text: "link", timestamp: new Date().toISOString(), from: { id: person, username: person },
+    ...(repliers.length ? { replies: { data: repliers.map((r) => ({ id: `${id}-${r}`, from: { id: r } })) } } : {}),
+  });
+
+  it("get no DM; a reply from someone else doesn't count", async () => {
+    await campaign({ media_id: "post1" });
+    post([written("c1", "p1", ["p7", IG]), written("c2", "p2", ["p7"]), written("c3", "p3")]);
+    await pollTenant(tenant);
+    assert.deepEqual((await jobs()).map((j) => j.recipient_ref).sort(), ["c2", "c3"]);
+    const c1 = await commentRow("c1");
+    assert.deepEqual([c1.status, c1.reason], ["SKIPPED", "Already answered by you"]);
+  });
+  it("don't stop the person's next comment from getting the DM", async () => {
+    await campaign({ media_id: "post1" });
+    post([written("c1", "p1", [IG])]);
+    await pollTenant(tenant);
+    assert.equal((await comment("c2", "p1")).status, "enqueued");
+  });
+  it("if Meta won't list the replies, comments are still read", async () => {
+    await campaign({ media_id: "post1" });
+    post([written("c1", "p1")], true);
+    assert.equal((await pollTenant(tenant)).enqueued, 1);
+  });
+});
+
+describe("a new comment after a deleted one", () => {
+  const gone = () => ({ status: 400, body: { error: { message: "Object does not exist", code: 100, error_subcode: 33 } } });
+  it("the newest comment gets the DM, once", async () => {
+    await campaign({ public_reply_variants: ["Sent!"] });
+    await comment("c1", "p1");
+    await comment("c2", "p1");
+    await comment("c3", "p1");
+    meta.answer = (c) => (c.body?.recipient?.comment_id === "c1" ? gone() : undefined);
+    await sendAll();
+    assert.deepEqual(meta.dms().map((d) => d.body.recipient.comment_id), ["c3"]);
+    assert.equal(meta.publicReplies().length, 1);
+    assert.deepEqual([(await commentRow("c1")).status, (await commentRow("c2")).status, (await commentRow("c3")).status], ["FAILED", "SKIPPED", "SENT"]);
+  });
+  it("only a clear refusal of that comment counts, not one that had arrived or a closed account", async () => {
+    await campaign();
+    for (const code of [10900, 190]) {
+      await comment(`a${code}`, `p${code}`);
+      await comment(`b${code}`, `p${code}`);
+      meta.answer = () => ({ status: 400, body: { error: { message: "x", code } } });
+      await sendAll();
+      assert.equal((await commentRow(`b${code}`)).status, "SKIPPED");
+    }
+  });
+  it("nothing goes out for a campaign that was switched off meanwhile", async () => {
+    await campaign();
+    await comment("c1", "p1");
+    await comment("c2", "p1");
+    await db.query(`UPDATE automation_rules SET is_active = FALSE`);
+    meta.answer = gone;
+    await sendAll();
+    assert.equal((await jobs()).length, 1);
   });
 });
 

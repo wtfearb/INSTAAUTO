@@ -2,7 +2,7 @@ import { query } from "@/db/client";
 import type { AutomationRuleRow, TenantRow, TrackedMediaRow } from "@/db/types";
 import { decryptToken } from "@/lib/crypto";
 import { ingestCommentEvent } from "@/lib/ingestion";
-import { fetchMediaComments, listRecentMedia, MetaApiError, type MediaSummary } from "@/lib/meta-api";
+import { fetchMediaComments, listRecentMedia, MetaApiError, type MediaSummary, type PolledComment } from "@/lib/meta-api";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 /** Re-read a post even if its comment count looks unchanged (a delete + a new comment cancel out). */
@@ -38,6 +38,19 @@ export async function upsertMediaList(tenantId: string, media: MediaSummary[]): 
         m.timestamp ?? null,
       ]
     );
+  }
+}
+
+/** Expired connection or too many calls: asking again in another way won't help. */
+const NO_SECOND_TRY = new Set([4, 17, 32, 190, 368, 613, 80002]);
+
+/** Comments with who replied to them. Knowing the replies is extra: without them, plain comments still count. */
+async function readComments(mediaId: string, token: string): Promise<PolledComment[]> {
+  try {
+    return await fetchMediaComments(mediaId, token, 20, true);
+  } catch (err) {
+    if (err instanceof MetaApiError && NO_SECOND_TRY.has(err.code ?? 0)) throw err;
+    return fetchMediaComments(mediaId, token);
   }
 }
 
@@ -95,7 +108,7 @@ export async function pollTenant(tenant: TenantRow): Promise<PollSummary> {
       continue;
     }
     try {
-      const comments = await fetchMediaComments(mediaId, token);
+      const comments = await readComments(mediaId, token);
       summary.mediaPolled += 1;
       let failed = 0;
       for (const c of comments) {
@@ -112,6 +125,7 @@ export async function pollTenant(tenant: TenantRow): Promise<PollSummary> {
             commenterUsername: c.from?.username ?? c.username ?? null,
             commentedAt: c.timestamp ?? null,
             eventType: "POLL_COMMENT",
+            answeredByShop: c.replies?.data?.some((r) => r.from?.id === tenant.ig_account_id) ?? false,
             rawPayload: { source: "poll", media_id: mediaId, comment: c },
           });
           if (outcome.status === "enqueued") summary.enqueued += outcome.jobsCreated;

@@ -177,6 +177,7 @@ export interface PolledComment {
     id?: string;
     username?: string;
   };
+  replies?: { data?: { from?: { id?: string } }[] };
 }
 
 export interface MediaSummary {
@@ -217,10 +218,11 @@ export async function listRecentMedia(
 export async function fetchMediaComments(
   mediaId: string,
   accessToken: string,
-  maxPages = 20
+  maxPages = 20,
+  withReplies = false
 ): Promise<PolledComment[]> {
   const params = new URLSearchParams({
-    fields: "id,text,timestamp,username,from",
+    fields: withReplies ? "id,text,timestamp,username,from,replies{from}" : "id,text,timestamp,username,from",
     limit: "50",
   });
   let url: string | null = `${graphBase()}/${encodeURIComponent(mediaId)}/comments?${params.toString()}`;

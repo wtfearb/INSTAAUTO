@@ -19,6 +19,9 @@ export { ensureDefaultTenantSeeded } from "@/lib/tenant";
 /** Meta only allows a private reply to a comment within 7 days of it being posted. */
 const PRIVATE_REPLY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Why a second comment is skipped. sendForNewerComment looks for these. */
+const ALREADY_HAS_CAMPAIGN = "This person already has this campaign (sent or waiting)";
+
 /** Words that count as "yes, send it" after the first DM (English + common Hinglish). */
 const YES_WORDS = new Set([
   "yes", "y", "yes please", "yess", "yep", "yeah", "ok", "okay", "send", "send it",
@@ -34,6 +37,8 @@ export interface CommentIngestionInput {
   commenterUsername: string | null;
   commentedAt?: string | null;
   eventType: "COMMENT" | "POLL_COMMENT";
+  /** The shop's own account has already replied under this comment. */
+  answeredByShop?: boolean;
   rawPayload: Record<string, unknown>;
 }
 
@@ -293,6 +298,40 @@ export async function enqueueFirstDm(
   return jobs;
 }
 
+/**
+ * The DM to a comment was refused for good, often because the person deleted the comment. If they
+ * wrote another one meanwhile, it was skipped as "already has this campaign", so they would get
+ * nothing. Queues the DM for their newest such comment instead.
+ */
+export async function sendForNewerComment(tenant: TenantRow, igsid: string, ruleId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    await lockPersonForRule(client, igsid, ruleId);
+    if (await alreadyGotCampaign(client, tenant.id, igsid, ruleId, null)) return;
+    const rule = (
+      await client.query<AutomationRuleRow>(`SELECT * FROM automation_rules WHERE id = $1 AND tenant_id = $2`, [ruleId, tenant.id])
+    ).rows[0];
+    if (!rule || !isRuleLive(rule) || !rule.auto_send) return;
+    const next = (
+      await client.query<{ comment_id: string; media_id: string | null; username: string | null }>(
+        `SELECT comment_id, media_id, username FROM comments
+         WHERE tenant_id = $1 AND igsid = $2 AND rule_id = $3 AND status = 'SKIPPED' AND reason = $4
+           AND commented_at > NOW() - make_interval(secs => $5)
+         ORDER BY commented_at DESC, created_at DESC LIMIT 1`,
+        [tenant.id, igsid, ruleId, ALREADY_HAS_CAMPAIGN, PRIVATE_REPLY_MAX_AGE_MS / 1000]
+      )
+    ).rows[0];
+    if (!next) return;
+    const settings = await getSettings(tenant.id, client);
+    await enqueueFirstDm(
+      client,
+      tenant,
+      { commentId: next.comment_id, mediaId: next.media_id, igsid, username: next.username },
+      rule,
+      { publicReply: settings.public_reply_enabled }
+    );
+  });
+}
+
 export async function ingestCommentEvent(input: CommentIngestionInput): Promise<IngestionOutcome> {
   if (input.commenterIgsid && input.commenterIgsid === input.igAccountId) {
     return { status: "ignored_self", jobsCreated: 0 };
@@ -362,6 +401,12 @@ export async function ingestCommentEvent(input: CommentIngestionInput): Promise<
     }
     const rule = match.rule;
 
+    if (input.answeredByShop) {
+      const reason = "Already answered by you";
+      await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", rule.id, reason);
+      return { status: "skipped", jobsCreated: 0, reason };
+    }
+
     if (input.commentedAt) {
       const age = Date.now() - new Date(input.commentedAt).getTime();
       if (Number.isFinite(age) && age > PRIVATE_REPLY_MAX_AGE_MS) {
@@ -374,7 +419,7 @@ export async function ingestCommentEvent(input: CommentIngestionInput): Promise<
     if (rule.once_per_user && input.commenterIgsid) {
       await lockPersonForRule(client, input.commenterIgsid, rule.id);
       if (await alreadyGotCampaign(client, tenant.id, input.commenterIgsid, rule.id, input.commentId)) {
-        const reason = "This person already has this campaign (sent or waiting)";
+        const reason = ALREADY_HAS_CAMPAIGN;
         await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", rule.id, reason);
         return { status: "skipped", jobsCreated: 0, reason };
       }
