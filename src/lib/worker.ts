@@ -11,7 +11,7 @@ import {
   sendPrivateReply,
   sendPublicCommentReply,
 } from "@/lib/meta-api";
-import { getSettings } from "@/lib/tenant";
+import { getSettings, markIfEnded } from "@/lib/tenant";
 
 /** Meta allows about 750 private replies an hour per account, roughly 12.5 a minute. */
 export const HARD_RATE_LIMIT_PER_MIN = 12;
@@ -342,9 +342,7 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
         }
 
         if (err.code === 190) {
-          await query(`UPDATE tenants SET token_status = 'EXPIRED', updated_at = NOW() WHERE id = $1`, [
-            tenant.id,
-          ]);
+          await markIfEnded(tenant, err);
           tenant.token_status = "EXPIRED";
           await finishJob(job, "FAILED", errDesc);
           summary.failed += 1;

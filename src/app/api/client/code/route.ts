@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJson } from "@/lib/admin";
 import { allow, issueLoginCode } from "@/lib/clients";
 import { clientIp } from "@/lib/client-ip";
 import { email, errorResponse } from "@/lib/validate";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 /** Asks for a sign-in code (PRD G3). Always answers the same, so it can't be used to test emails. */
 export async function POST(req: NextRequest) {
   try {
-    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = await readJson(req);
     const addr = email(b.email, "Email");
     if (await allow(`code-ip:${clientIp(req)}`, 10, 60 * 60)) {
       await issueLoginCode(addr);

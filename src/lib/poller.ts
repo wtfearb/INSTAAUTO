@@ -142,12 +142,7 @@ export async function pollTenant(tenant: TenantRow): Promise<PollSummary> {
         [tenant.id, mediaId, count ?? null]
       );
     } catch (err) {
-      if (err instanceof MetaApiError && err.code === 190) {
-        await query(`UPDATE tenants SET token_status = 'EXPIRED', updated_at = NOW() WHERE id = $1`, [
-          tenant.id,
-        ]);
-        throw err;
-      }
+      if (err instanceof MetaApiError && err.code === 190) throw err; // the caller marks it
       summary.errors.push(`${mediaId}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJson } from "@/lib/admin";
 import { publicBaseUrl } from "@/lib/config";
 import { allow, SESSION_COOKIE, verifyLoginCode } from "@/lib/clients";
 import { clientIp } from "@/lib/client-ip";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = await readJson(req);
     const addr = email(b.email, "Email");
     const code = (str(b.code, "Code", { required: true, max: 12 }) ?? "").replace(/\s/g, "");
     if (!(await allow(`verify-ip:${clientIp(req)}`, 30, 60 * 60))) {

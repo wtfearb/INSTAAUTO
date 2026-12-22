@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJson } from "@/lib/admin";
 import { applyPaymentUpdate } from "@/lib/orders";
 import { verifyRazorpayPaymentSignature } from "@/lib/payments/razorpay";
 import { str } from "@/lib/validate";
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: NextRequest) {
   try {
-    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = await readJson(req);
     const orderId = str(b.razorpay_order_id, "order", { required: true, max: 60 })!;
     const paymentId = str(b.razorpay_payment_id, "payment", { required: true, max: 60 })!;
     const signature = str(b.razorpay_signature, "signature", { required: true, max: 200 })!;

@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import { usesInstagramLogin } from "@/lib/config";
 import { decryptToken, encryptToken, verifyCronAuth } from "@/lib/crypto";
-import { MetaApiError, refreshInstagramToken } from "@/lib/meta-api";
-import { getPrimaryTenant } from "@/lib/tenant";
+import { refreshInstagramToken } from "@/lib/meta-api";
+import { getPrimaryTenant, markIfEnded } from "@/lib/tenant";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,9 +52,7 @@ async function handle(req: NextRequest) {
     );
     return NextResponse.json({ ok: true, refreshed: true, expiresAt: newExpiry });
   } catch (err) {
-    if (err instanceof MetaApiError && err.code === 190) {
-      await query(`UPDATE tenants SET token_status = 'EXPIRED', updated_at = NOW() WHERE id = $1`, [tenant.id]);
-    }
+    await markIfEnded(tenant, err);
     const message = err instanceof Error ? err.message : "Refresh failed";
     return NextResponse.json({ ok: false, error: message }, { status: 502 });
   }

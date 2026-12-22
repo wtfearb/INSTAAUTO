@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
+import { readJson } from "@/lib/admin";
 import { orderUrl, startCheckout } from "@/lib/orders";
 import { activeProductBySlug, cleanToken, digitsOnly, loadStore } from "@/lib/store";
 import { errorResponse, InputError, str } from "@/lib/validate";
@@ -15,12 +16,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
  */
 export async function POST(req: NextRequest) {
   try {
-    let b: Record<string, unknown>;
-    try {
-      b = (await req.json()) as Record<string, unknown>;
-    } catch {
-      throw new InputError("Send the form as JSON");
-    }
+    const b = await readJson(req);
     const store = await loadStore();
     if (!store) throw new InputError("This store isn't set up yet");
 

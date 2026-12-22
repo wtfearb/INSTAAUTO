@@ -2,7 +2,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { verifyCronAuth } from "@/lib/crypto";
 import { pollInbox } from "@/lib/inbox-poller";
 import { MetaApiError } from "@/lib/meta-api";
-import { getPrimaryTenant } from "@/lib/tenant";
+import { getPrimaryTenant, markIfEnded } from "@/lib/tenant";
 import { sendDueMessages, sendWindow } from "@/lib/worker";
 
 export const runtime = "nodejs";
@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, summary });
   } catch (err) {
+    await markIfEnded(tenant, err);
     const status = err instanceof MetaApiError ? 502 : 500;
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Inbox read failed" }, { status });
   }

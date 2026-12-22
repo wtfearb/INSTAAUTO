@@ -4,6 +4,7 @@ import type { TrackedMediaRow } from "@/db/types";
 import { fail, requireTenant } from "@/lib/admin";
 import { decryptToken } from "@/lib/crypto";
 import { listRecentMedia } from "@/lib/meta-api";
+import { markIfEnded } from "@/lib/tenant";
 import { upsertMediaList } from "@/lib/poller";
 
 export const runtime = "nodejs";
@@ -23,6 +24,7 @@ export async function GET(req: NextRequest) {
         const media = await listRecentMedia(tenant.ig_account_id, decryptToken(tenant.access_token_enc), 25);
         await upsertMediaList(tenant.id, media);
       } catch (err) {
+        await markIfEnded(tenant, err);
         refreshError = err instanceof Error ? err.message : "Could not read posts from Instagram";
       }
     }

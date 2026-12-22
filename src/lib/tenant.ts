@@ -3,6 +3,7 @@ import { query } from "@/db/client";
 import type { TenantRow, TenantSettingsRow } from "@/db/types";
 import { pinnedIgAccountId } from "@/lib/config";
 import { encryptToken } from "@/lib/crypto";
+import { MetaApiError } from "@/lib/meta-api";
 
 type Q = Pick<PoolClient, "query">;
 
@@ -32,6 +33,18 @@ export async function getSettings(
     [tenantId]
   );
   return res.rows[0]!;
+}
+
+/**
+ * Code 190 means Instagram ended the connection: mark it, so the admin page says to reconnect
+ * (INC-03). Only for the token that failed, so a late answer can't undo a new connection.
+ */
+export async function markIfEnded(tenant: Pick<TenantRow, "id" | "access_token_enc">, err: unknown): Promise<void> {
+  if (!(err instanceof MetaApiError) || err.code !== 190) return;
+  await query(`UPDATE tenants SET token_status = 'EXPIRED', updated_at = NOW() WHERE id = $1 AND access_token_enc = $2`, [
+    tenant.id,
+    tenant.access_token_enc,
+  ]);
 }
 
 /** True when the account id belongs to this deployment (or no pin is configured). */

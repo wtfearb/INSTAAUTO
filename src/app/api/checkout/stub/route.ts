@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJson } from "@/lib/admin";
 import { paymentGateway } from "@/lib/config";
 import { applyPaymentUpdate, findOrderForBuyer } from "@/lib/orders";
 
@@ -15,7 +16,7 @@ export async function POST(req: NextRequest) {
   }
   if (gateway !== "stub") return NextResponse.json({ ok: false, error: "Not available" }, { status: 404 });
 
-  const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const b = await readJson(req);
   const order = await findOrderForBuyer(String(b.public_id ?? ""), typeof b.access_key === "string" ? b.access_key : null);
   if (!order || order.gateway !== "stub" || !order.gateway_order_id) {
     return NextResponse.json({ ok: false, error: "Order not found" }, { status: 404 });

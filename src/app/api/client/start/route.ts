@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJson } from "@/lib/admin";
 import { allow, createStartRequest } from "@/lib/clients";
 import { clientIp } from "@/lib/client-ip";
 import { cleanToken } from "@/lib/store";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 /** Public start request (PRD G2). Same answer whether or not the email is already a client. */
 export async function POST(req: NextRequest) {
   try {
-    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = await readJson(req);
     // Hidden field that people never fill; bots often do.
     if (typeof b.website_check === "string" && b.website_check.trim() !== "") {
       return NextResponse.json({ ok: true });
