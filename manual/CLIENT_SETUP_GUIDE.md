@@ -42,9 +42,8 @@ That avoids App Review and Business Verification, as long as it only serves thei
    - OAuth redirect: `https://DOMAIN/api/auth/meta/callback`
    - Privacy policy: `https://DOMAIN/privacy`
    - Data deletion instructions: `https://DOMAIN/data-deletion`
-5. Webhooks (optional, makes DMs faster): callback `https://DOMAIN/api/webhooks/instagram`, verify token =
-   `WEBHOOK_VERIFY_TOKEN`, subscribe to `messages` and `comments`. Meta's docs say comment webhooks need Advanced Access,
-   so the app also **polls chosen posts every 5 minutes**; that is what makes it work without App Review.
+5. Webhooks (message notifications) are **required**, but Meta checks the site when you save them, so set them up after
+   the site is deployed: section 7, step 3.
 6. Copy the App ID and App secret into `META_APP_ID` and `META_APP_SECRET`.
 7. **(client)** Switch the app to **Live** (Publish) once the privacy URLs are set.
 
@@ -105,20 +104,33 @@ Open `https://DOMAIN/admin` and sign in on the login page with the `ADMIN_PASSWO
 1. **Settings**: press **Connect Instagram** and log in as the client's account. Fill store name, tagline, logo link,
    colour, support email and WhatsApp number. Keep pace at the default (10 a minute) or lower.
 2. Copy the connected account id into `IG_ACCOUNT_ID` in Vercel so the deployment only ever serves that account.
-3. **Products**: add the product, its price and how buyers get it (access link, WhatsApp or "I'll contact them").
-4. **Posts**: refresh and switch on the posts to watch.
-5. **Campaigns**: create one per post with the trigger word, the first DM (`{name}` and `{link}`) and the product.
+3. **Turn on message notifications in Meta (required).** Without them the first DM goes out, but every message after a
+   button tap can fail with "sent outside of allowed window" (code 10, subcode 2534022).
+   In the Meta app: **Use cases → Customize → API setup with Unified login**.
+   1. Under **Configure webhooks**, set the callback URL to `https://DOMAIN/api/webhooks/instagram` and the verify token to
+      the site's `WEBHOOK_VERIFY_TOKEN`, then press **Verify and save**. If you lost the token, make a new one, save it in
+      Vercel and redeploy first; Vercel doesn't show it again.
+   2. In the field list, subscribe to **messages** and **messaging_postbacks** (button taps). `comments` is optional: Meta's
+      docs say it needs Advanced Access, so the app also polls the chosen posts on a schedule (section 6).
+   3. Under **Generate access tokens**, switch on **Webhook Subscription** for the client's Instagram account.
+4. **Products**: add the product, its price and how buyers get it (access link, WhatsApp or "I'll contact them").
+5. **Posts**: refresh and switch on the posts to watch.
+6. **Campaigns**: create one per post with the trigger word, the first DM (`{name}` and `{link}`) and the product.
    Start with **approval mode** (auto-send off) for the first day.
-6. **Overview** should show no warnings.
+7. **Overview** should show no warnings. A warning that Instagram isn't sending "messages" notifications means step 3
+   isn't finished.
 
 ## 8. Test before going live
 
 1. Use a **second Instagram account that has no role on the Meta app**. Comment the trigger word on a watched post.
    This is the real check that Standard Access works for buyers; do not skip it.
 2. Approve it in **Comments**, check the DM arrives with the link, open it, buy with test keys.
-3. Check **Orders**, the access link on the order page, and the funnel numbers on **Overview**.
-4. Switch the payment keys to live, buy once for ₹1 to ₹10 with a real product, refund it from the gateway dashboard.
-5. Turn on auto-send in the campaign.
+3. If the campaign has reply buttons, tap one in the new DM. The next messages should arrive within a few seconds. If the
+   queue shows subcode 2534022, check section 7, step 3 first. On 22 Dec 2026 this worked for an account with the
+   Instagram Tester role; it is not confirmed yet for people with no role, who may need the app published or App Review.
+4. Check **Orders**, the access link on the order page, and the funnel numbers on **Overview**.
+5. Switch the payment keys to live, buy once for ₹1 to ₹10 with a real product, refund it from the gateway dashboard.
+6. Turn on auto-send in the campaign.
 
 ## 9. Running it
 

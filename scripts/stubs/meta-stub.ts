@@ -10,6 +10,7 @@
  *   POST /__inbox           -> body {data:[chats], slowNested, failChats:[ids]}: the DM inbox. slowNested makes
  *                              listing chats together with their messages hang, as it does on a busy account
  *   POST /__reads           -> ids of the single chats the app opened since the last /__inbox
+ *   POST /__subscribed      -> body {fields:[...]}: the notification fields the account is subscribed to
  *   POST /__fail            -> body {mode:"rate"|"500"|"hang"|"none", times:n}
  *   POST /emails            -> Resend stand-in (RESEND_API_BASE=http://127.0.0.1:4010)
  *   GET  /__mails           -> every email "sent" through it, with the idempotency key
@@ -25,6 +26,8 @@ let inbox: Json[] = [];
 let inboxSlowNested = false;
 let inboxFailChats: string[] = [];
 let inboxReads: string[] = [];
+const ALL_FIELDS = ["comments", "messages"];
+let subscribedFields: string[] = ALL_FIELDS;
 let failMode = "none";
 let failTimes = 0;
 const mails: Json[] = [];
@@ -50,7 +53,7 @@ const server = http.createServer(async (req, res) => {
 
   if (path === "/__sent") return send(res, 200, { sent });
   if (path === "/__reset") {
-    sent.length = 0; media = []; comments = {}; inbox = []; inboxSlowNested = false; inboxFailChats = []; inboxReads = []; failMode = "none"; failTimes = 0; repliedComments.clear();
+    sent.length = 0; media = []; comments = {}; inbox = []; inboxSlowNested = false; inboxFailChats = []; inboxReads = []; subscribedFields = ALL_FIELDS; failMode = "none"; failTimes = 0; repliedComments.clear();
     mails.length = 0; mailFailTimes = 0;
     return send(res, 200, { ok: true });
   }
@@ -67,6 +70,10 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
   if (path === "/__reads") return send(res, 200, { reads: inboxReads });
+  if (path === "/__subscribed") {
+    subscribedFields = (body.fields as string[]) ?? ALL_FIELDS;
+    return send(res, 200, { ok: true });
+  }
   if (path === "/__mails") return send(res, 200, { mails });
   if (path === "/__mailfail") {
     mailFailTimes = Number(body.times ?? 1);
@@ -179,7 +186,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { data: page, paging });
   }
   m = path.match(/^\/([^/]+)\/subscribed_apps$/);
-  if (m) return send(res, 200, { data: [{ subscribed_fields: ["comments", "messages"] }] });
+  if (m) return send(res, 200, { data: subscribedFields.length ? [{ subscribed_fields: subscribedFields }] : [] });
   // Meta login (Facebook Login for Business): code exchange and the assigned Instagram account.
   if (path === "/oauth/access_token") {
     return send(res, 200, { access_token: "stub_user_token", expires_in: 5184000 });

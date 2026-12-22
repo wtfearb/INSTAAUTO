@@ -35,8 +35,12 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
 - `src/lib/meta-api.ts` Graph API client, `ingestion.ts` webhook and poll intake, `worker.ts` outbound queue
 - `src/lib/flow.ts`: conversation DMs, meaning a campaign's steps of text, buttons, quick replies, cards, pictures
   and pauses, plus Instagram's limits. Editor, phone preview and templates: `src/components/admin/FlowEditor.tsx`
-- `src/lib/inbox-poller.ts` and `src/app/api/cron/poll-inbox`: the inbox tap check, run every minute. It reads button
-  taps from the DM inbox, because Meta sends no webhooks while the app is unpublished
+- `src/lib/inbox-poller.ts` and `src/app/api/cron/poll-inbox`: the inbox tap check, run every minute. It is the backup
+  for taps whose webhook doesn't arrive
+- Every client's Meta app needs webhooks on (`messages`, `messaging_postbacks`, and Webhook Subscription for the
+  account). Without them Meta refused replies after a tap (code 10 / 2534022); with them a tester's tap was answered
+  in seconds, even on an unpublished app (22 Dec 2026). People with no role on the app are not tested yet.
+  Steps: `manual/CLIENT_SETUP_GUIDE.md` section 7
 - `src/lib/rule-engine.ts`, `funnel.ts`, `clients.ts`, `client-steps.ts`: automation rules, DM links, client setup
 - `src/middleware.ts`, `src/lib/admin-session.ts`: admin access. `/admin/login` sets a signed 7-day cookie; scripts and
   tests may send the password as a Basic Auth header instead

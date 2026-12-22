@@ -123,6 +123,24 @@ async function main() {
   const afterPerson = await clicks(token);
   check("a person in Instagram's own browser is counted once", person.status === 302 && afterPerson.link === 1 && afterPerson.events === 1, afterPerson);
 
+  console.log("Notification warnings");
+  // On a live client copy (22 Dec 2026) Instagram refused every reply after a tap until message
+  // notifications were on, while the admin only said "Polling still works, but it's slower".
+  const about = async (field: string) =>
+    ((await admin(`/api/admin/health`)).json?.warnings as string[]).filter((w) => w.includes(`"${field}"`));
+  await stub("/__subscribed", { fields: ["comments"] });
+  const noMessages = await about("messages");
+  check(
+    "messages off: says replies can fail and where to fix it",
+    noMessages.length === 1 && /replies after a button tap can fail/.test(noMessages[0]!) &&
+      /Webhook Subscription/.test(noMessages[0]!) && !/Polling still works/.test(noMessages[0]!),
+    noMessages
+  );
+  await stub("/__subscribed", { fields: ["messages"] });
+  const noComments = await about("comments");
+  check("comments off: says new comments only show up slower", noComments.length === 1 && /slower/.test(noComments[0]!), noComments);
+  check("messages on: no warning about messages", (await about("messages")).length === 0);
+
   process.exit(report() ? 1 : 0);
 }
 

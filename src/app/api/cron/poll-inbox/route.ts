@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Every minute: answers button taps seen in the DM inbox (webhooks don't reach an unpublished app). */
+/** Every minute: answers button taps seen in the DM inbox (the backup for taps whose webhook doesn't arrive). */
 export async function GET(req: NextRequest) {
   if (!verifyCronAuth(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

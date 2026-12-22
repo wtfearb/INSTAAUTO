@@ -32,13 +32,18 @@ export async function GET() {
     let subscribedFields: string[] | null = null;
     try {
       subscribedFields = await getSubscribedFields(tenant.ig_account_id, decryptToken(tenant.access_token_enc));
-      for (const f of ["comments", "messages"]) {
-        if (!subscribedFields.includes(f)) {
-          warnings.push(`Instagram isn't sending "${f}" notifications. Polling still works, but it's slower.`);
-        }
+      // Not just slower: on a live client copy Meta refused every reply after a tap (code 10,
+      // subcode 2534022) until message notifications were turned on.
+      if (!subscribedFields.includes("messages")) {
+        warnings.push(
+          `Instagram isn't sending "messages" notifications, so replies after a button tap can fail. In your Meta app, open API setup and turn on Webhook Subscription for this account.`
+        );
+      }
+      if (!subscribedFields.includes("comments")) {
+        warnings.push(`Instagram isn't sending "comments" notifications. New comments still show up, but slower.`);
       }
     } catch {
-      warnings.push("Couldn't check Instagram notifications. Polling still works.");
+      warnings.push("Couldn't check whether Instagram notifications are on. Refresh the page to try again.");
     }
 
     const [selected, lastPoll, jobs, review] = await Promise.all([
