@@ -1,6 +1,6 @@
 # 08. Plan: sending limits and comment matching
 
-Status: approved by the owner on 22 Dec 2026, without AI. Built on the branch `rigorous-tests`; not live yet.
+Status: approved by the owner on 22 Dec 2026, without AI. Live on both sites since 22 Dec 2026, and tried by the owner with real comments.
 
 ## Why
 
