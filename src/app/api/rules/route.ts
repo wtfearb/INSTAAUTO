@@ -54,8 +54,8 @@ export async function POST(req: NextRequest) {
       `INSERT INTO automation_rules (
          tenant_id, name, media_id, trigger_keyword, match_type, dm_text, followup_text,
          quick_reply_label, public_reply_variants, product_id, auto_send, once_per_user,
-         max_per_hour, starts_at, ends_at, is_active, destination_url, flow)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)
+         max_per_hour, starts_at, ends_at, is_active, destination_url, flow, match_phrases)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19)
        RETURNING *`,
       [
         tenant.id,
@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
         bool(b.is_active, "is_active") ?? true,
         destinationUrl,
         flow ? JSON.stringify(flow) : null,
+        bool(b.match_phrases, "match_phrases") ?? true,
       ]
     );
     return NextResponse.json({ ok: true, rule: res.rows[0] }, { status: 201 });

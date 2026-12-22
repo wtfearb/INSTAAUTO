@@ -58,6 +58,24 @@ describe("comments", () => {
   });
 });
 
+describe("what people write", () => {
+  it("a wrong spelling, then a new comment with the right one: one DM", async () => {
+    await campaign();
+    assert.equal((await comment("c1", "p1", "lenk")).status, "no_rule_matched");
+    assert.equal((await comment("c2", "p1", "link")).status, "enqueued");
+    assert.equal((await comment("c3", "p2", "lnik")).status, "enqueued");
+    assert.equal((await comment("c4", "p2", "link")).status, "skipped");
+  });
+  it("'i want it' gets the DM only when the campaign's phrase switch is on, and only for comments", async () => {
+    const r = await campaign();
+    assert.equal((await comment("c1", "p1", "i want it 😍")).status, "no_rule_matched");
+    await db.query(`UPDATE automation_rules SET match_phrases = TRUE WHERE id = $1`, [r.id]);
+    assert.equal((await comment("c2", "p1", "kaha milega?")).status, "enqueued");
+    assert.equal((await comment("c3", "p2", "nice post")).status, "no_rule_matched");
+    assert.equal((await dm("m1", "p3", "i want it")).status, "no_rule_matched");
+  });
+});
+
 describe("comments the shop already answered by hand", () => {
   /** One post whose comments Meta lists as given; `refuseReplies` is an account that can't list replies. */
   const post = (comments: object[], refuseReplies = false) => {

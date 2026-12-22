@@ -45,6 +45,12 @@ describe("saving a campaign", () => {
       assert.match(res.json.error, words);
     }
   });
+  it("the phrase switch is on for a new campaign, and can be turned off", async () => {
+    const made = (await (await createRule(req("POST", BASE))).json()) as { rule: { id: string; match_phrases: boolean } };
+    assert.equal(made.rule.match_phrases, true);
+    assert.equal((await edit(made.rule.id, { match_phrases: false })).json.rule.match_phrases, false);
+    assert.equal((await edit(made.rule.id, { match_phrases: null })).status, 400);
+  });
   it("counts the link that is added by itself when the text has no {link}", async () => {
     const text = "క".repeat(320); // 960 bytes: fits alone, not with a link after it
     const make = async (b: object) => (await createRule(req("POST", { ...BASE, dm_text: text, ...b }))).status;

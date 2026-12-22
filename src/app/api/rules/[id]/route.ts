@@ -22,6 +22,7 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   is_active: (v) => onOff(v, "is_active"),
   auto_send: (v) => onOff(v, "auto_send"),
   once_per_user: (v) => onOff(v, "once_per_user"),
+  match_phrases: (v) => onOff(v, "match_phrases"),
   match_type: parseMatchType,
   trigger_keyword: (v) => str(v, "trigger_keyword", { max: 200 }),
   dm_text: (v) => str(v, "dm_text", { max: 900, required: true }),

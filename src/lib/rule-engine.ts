@@ -1,13 +1,30 @@
 import type { AutomationRuleRow } from "@/db/types";
+import { asksForIt, hasWords, wordsOf } from "@/lib/comment-words";
 
 export interface RuleMatchInput {
   text: string;
   mediaId?: string | null;
+  /** Comments only: also look for ready-made phrases, in campaigns that have them switched on. */
+  allowPhrases?: boolean;
 }
 
 export interface RuleMatchResult {
   rule: AutomationRuleRow;
   publicReplyText: string | null;
+}
+
+/** Switched on, and for this post (or for all posts). */
+function ruleCoversPost(rule: Pick<AutomationRuleRow, "is_active" | "media_id">, mediaId: string | null | undefined): boolean {
+  const ruleMedia = rule.media_id?.trim() ?? "";
+  return rule.is_active && (ruleMedia === "" || ruleMedia === "*" || mediaId?.trim() === ruleMedia);
+}
+
+/** A keyword as whole words. One made only of signs or emoji has no words, so it's looked up as typed. */
+function hasKeyword(text: string, keyword: string, where: "anywhere" | "start" | "all"): boolean {
+  const words = wordsOf(keyword);
+  if (words.length > 0) return hasWords(wordsOf(text), words, where);
+  if (where === "all") return text === keyword;
+  return where === "start" ? text.startsWith(keyword) : text.includes(keyword);
 }
 
 export function doesRuleMatch(
@@ -17,24 +34,12 @@ export function doesRuleMatch(
   >,
   input: RuleMatchInput
 ): boolean {
-  if (!rule.is_active) {
+  const text = input.text.trim();
+  if (!text || !ruleCoversPost(rule, input.mediaId)) {
     return false;
   }
 
-  const ruleMedia = rule.media_id?.trim() ?? "";
-  if (ruleMedia !== "" && ruleMedia !== "*") {
-    if (!input.mediaId || input.mediaId.trim() !== ruleMedia) {
-      return false;
-    }
-  }
-
-  const rawText = input.text.trim();
-  if (!rawText) {
-    return false;
-  }
-
-  const normalizedText = rawText.toLowerCase();
-  const wholeKeyword = rule.trigger_keyword.trim().toLowerCase();
+  const wholeKeyword = rule.trigger_keyword.trim();
   // "link, price" means either word. The whole text still counts, for a phrase with a comma in it.
   const keywords = [wholeKeyword, ...wholeKeyword.split(",").map((k) => k.trim())].filter((k) => /[^\s,]/.test(k));
 
@@ -42,18 +47,17 @@ export function doesRuleMatch(
     case "ANY":
       return true;
     case "EXACT":
-      return keywords.includes(normalizedText);
+      return keywords.some((k) => hasKeyword(text, k, "all"));
     case "STARTS_WITH":
-      return keywords.some((k) => normalizedText.startsWith(k));
+      return keywords.some((k) => hasKeyword(text, k, "start"));
     case "CONTAINS":
-      return keywords.some((k) => normalizedText.includes(k));
+      return keywords.some((k) => hasKeyword(text, k, "anywhere"));
     case "REGEX": {
-      if (!rule.trigger_keyword.trim()) {
+      if (!wholeKeyword) {
         return false;
       }
       try {
-        const regex = new RegExp(rule.trigger_keyword, "i");
-        return regex.test(rawText);
+        return new RegExp(rule.trigger_keyword, "i").test(text);
       } catch {
         return false;
       }
@@ -92,14 +96,11 @@ export function evaluateRules(
     return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   });
 
-  for (const rule of sorted) {
-    if (doesRuleMatch(rule, input)) {
-      return {
-        rule,
-        publicReplyText: pickPublicReplyVariant(rule.public_reply_variants),
-      };
-    }
-  }
-
-  return null;
+  // A keyword always goes before a ready-made phrase, whichever campaign it belongs to.
+  const rule =
+    sorted.find((r) => doesRuleMatch(r, input)) ??
+    (input.allowPhrases && asksForIt(input.text)
+      ? sorted.find((r) => r.match_phrases && ruleCoversPost(r, input.mediaId))
+      : undefined);
+  return rule ? { rule, publicReplyText: pickPublicReplyVariant(rule.public_reply_variants) } : null;
 }

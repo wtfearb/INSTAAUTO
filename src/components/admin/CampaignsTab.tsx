@@ -31,6 +31,7 @@ interface FormState {
   destination_url: string;
   auto_send: boolean;
   once_per_user: boolean;
+  match_phrases: boolean;
   max_per_hour: string;
   starts_at: string;
   ends_at: string;
@@ -55,6 +56,7 @@ const EMPTY: FormState = {
   destination_url: "",
   auto_send: true,
   once_per_user: true,
+  match_phrases: true,
   max_per_hour: "",
   starts_at: "",
   ends_at: "",
@@ -114,6 +116,7 @@ function fromRule(r: AutomationRuleRow): FormState {
     destination_url: r.destination_url ?? "",
     auto_send: r.auto_send,
     once_per_user: r.once_per_user,
+    match_phrases: r.match_phrases,
     max_per_hour: r.max_per_hour ? String(r.max_per_hour) : "",
     starts_at: toLocalInput(r.starts_at),
     ends_at: toLocalInput(r.ends_at),
@@ -170,6 +173,7 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
       destination_url: form.destination_url || null,
       auto_send: form.auto_send,
       once_per_user: form.once_per_user,
+      match_phrases: form.match_phrases,
       max_per_hour: form.max_per_hour ? Number(form.max_per_hour) : null,
       starts_at: form.starts_at ? new Date(form.starts_at).toISOString() : null,
       ends_at: form.ends_at ? new Date(form.ends_at).toISOString() : null,
@@ -244,7 +248,7 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
               </select>
             </Field>
             {form.match_type !== "ANY" && (
-              <Field label="Keyword" hint="Not case-sensitive. For several, put commas between them: link, price">
+              <Field label="Keyword" hint="Whole words. Capitals, emoji and small slips like lnik don't matter. For several, put commas between them: link, price">
                 <input className={inputCls} value={form.trigger_keyword} onChange={(e) => set("trigger_keyword", e.target.value)} placeholder="link" />
               </Field>
             )}
@@ -349,6 +353,9 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
             </Field>
             <div className="space-y-2 md:col-span-2">
               <Toggle checked={form.auto_send} onChange={(v) => set("auto_send", v)} label="Send automatically (off: comments wait for your approval)" />
+              {form.match_type !== "ANY" && (
+                <Toggle checked={form.match_phrases} onChange={(v) => set("match_phrases", v)} label="Also answer comments that ask for it in other words, like “i want it”, “send me” or “kaha milega”" />
+              )}
               <Toggle checked={form.once_per_user} onChange={(v) => set("once_per_user", v)} label="Only one DM per person for this campaign" />
               <Toggle checked={form.is_active} onChange={(v) => set("is_active", v)} label="Campaign is on" />
             </div>

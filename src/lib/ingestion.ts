@@ -394,7 +394,7 @@ export async function ingestCommentEvent(input: CommentIngestionInput): Promise<
       )
     ).rows.filter((r) => isRuleLive(r));
 
-    const match = evaluateRules(rules, { text: input.text, mediaId: input.mediaId });
+    const match = evaluateRules(rules, { text: input.text, mediaId: input.mediaId, allowPhrases: true });
     if (!match) {
       await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", null, "No campaign matched");
       return { status: "no_rule_matched", jobsCreated: 0 };
