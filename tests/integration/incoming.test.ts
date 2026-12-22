@@ -1,0 +1,147 @@
+/** What comes in: comments, DMs, button taps, and the minute-by-minute checks. */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { pollInbox } from "@/lib/inbox-poller";
+import { pollTenant } from "@/lib/poller";
+import { campaign, comment, commentRow, db, dm, IG, jobs, meta, NEXT_NEXT, rows, send, tenant, useTestApp } from "./setup";
+
+useTestApp();
+const tap = (rule: { id: string }, step: string) => `F:${rule.id}:${step}`;
+/** The inbox as Meta shows it: same tap, different message id, time in whole seconds, no payload. */
+function inbox(person: string, messages: { id: string; text: string; at: number }[]) {
+  const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "+0000");
+  meta.answer = (c) => {
+    if (c.path.includes("/conversations")) {
+      return { body: { data: [{ id: "chat", updated_time: iso(Date.now()), participants: { data: [{ id: IG }, { id: person }] } }] } };
+    }
+    if (c.path.startsWith("/chat")) {
+      return { body: { messages: { data: messages.map((m) => ({ id: m.id, message: m.text, created_time: iso(m.at), from: { id: person } })) } } };
+    }
+  };
+}
+
+describe("comments", () => {
+  it("same comment twice sends one DM", async () => {
+    await campaign();
+    const both = await Promise.all([comment("c1", "p1"), comment("c1", "p1")]);
+    assert.deepEqual(both.map((b) => b.status).sort(), ["duplicate", "enqueued"]);
+    assert.equal((await jobs()).length, 1);
+  });
+  it("never answers the shop's own comments", async () => {
+    await campaign({ match_type: "ANY" });
+    assert.equal((await comment("c1", IG)).status, "ignored_self");
+    assert.equal((await comment("c2", "other", "x", { commenterUsername: "My_Shop" })).status, "ignored_self");
+    assert.equal((await comment("c3", "p", "x", { igAccountId: "someone_else" })).status, "ignored_unknown_tenant");
+  });
+  it("respects start and end times and the 7-day limit", async () => {
+    await campaign({ starts_at: new Date(Date.now() + 60_000) });
+    await campaign({ ends_at: new Date(Date.now() - 60_000) });
+    assert.equal((await comment("c1", "p1")).status, "no_rule_matched");
+    await campaign();
+    assert.equal((await comment("c2", "p1", "link", { commentedAt: new Date(Date.now() - 8 * 86_400_000).toISOString() })).status, "skipped");
+  });
+  it("one DM per person, even for two comments at the same moment", async () => {
+    await campaign();
+    const all = await Promise.all(["a", "b", "c", "d"].map((c) => comment(c, "p1")));
+    assert.equal(all.filter((o) => o.status === "enqueued").length, 1);
+    assert.equal((await comment("e", "p2")).status, "enqueued");
+  });
+  it("one DM per person also holds while a comment waits for approval", async () => {
+    await campaign({ auto_send: false });
+    assert.equal((await comment("c1", "p1")).status, "awaiting_approval");
+    assert.equal((await comment("c2", "p1")).status, "skipped");
+  });
+  it("a person can get every DM when the campaign allows it", async () => {
+    await campaign({ once_per_user: false });
+    assert.equal((await comment("c1", "p1")).status, "enqueued");
+    assert.equal((await comment("c2", "p1")).status, "enqueued");
+  });
+});
+
+describe("button taps", () => {
+  it("a double tap sends the step once", async () => {
+    const r = await campaign({ flow: NEXT_NEXT });
+    await comment("c1", "p1");
+    assert.equal((await dm("m1", "p1", "Next", tap(r, "s2"))).status, "enqueued");
+    assert.equal((await dm("m2", "p1", "Next", tap(r, "s2"))).status, "skipped");
+  });
+  it("a tap already answered live is not read again from the inbox as the next button", async () => {
+    const r = await campaign({ flow: NEXT_NEXT });
+    await comment("c1", "p1");
+    const at = Date.now() - 20_000;
+    await dm("webhook-id", "p1", "Next", tap(r, "s2"), at);
+    inbox("p1", [{ id: "inbox-id", text: "Next", at }]);
+    const s = await pollInbox(tenant);
+    assert.equal(s.enqueued, 0);
+    assert.deepEqual((await jobs()).filter((j) => j.payload.kind === "FLOW_STEP").map((j) => j.payload.step_id), ["s2"]);
+  });
+  it("a late webhook for a tap the inbox check already answered sends nothing more", async () => {
+    const r = await campaign({ flow: NEXT_NEXT });
+    await comment("c1", "p1");
+    const at = Date.now() - 50_000;
+    inbox("p1", [{ id: "inbox-id", text: "Next", at }]);
+    assert.equal((await pollInbox(tenant)).enqueued, 1);
+    await db.query(`UPDATE outbound_jobs SET created_at = NOW() - INTERVAL '40 seconds'`);
+    assert.equal((await dm("webhook-id", "p1", "Next", tap(r, "s2"), at)).status, "duplicate");
+  });
+  it("a second, later tap whose webhook got lost is still answered from the inbox", async () => {
+    const r = await campaign({ flow: NEXT_NEXT });
+    await comment("c1", "p1");
+    const first = Date.now() - 40_000;
+    await dm("w1", "p1", "Next", tap(r, "s2"), first);
+    inbox("p1", [{ id: "i1", text: "Next", at: first }, { id: "i2", text: "Next", at: first + 20_000 }]);
+    await pollInbox(tenant);
+    assert.deepEqual((await jobs()).filter((j) => j.payload.kind === "FLOW_STEP").map((j) => j.payload.step_id), ["s2", "s3"]);
+  });
+  it("a tap with a broken campaign id is ignored, not an error", async () => {
+    assert.equal((await dm("m1", "p1", "hello", "RULE:not-an-id")).status, "no_rule_matched");
+  });
+});
+
+describe("keywords sent as a DM", () => {
+  it("gets the campaign's DM", async () => {
+    await campaign();
+    assert.equal((await dm("m1", "p1", "link please")).status, "enqueued");
+  });
+  it("a campaign that waits for approval never sends by itself", async () => {
+    await campaign({ auto_send: false });
+    assert.equal((await dm("m1", "p1", "link please")).status, "skipped");
+    assert.equal((await jobs()).length, 0);
+  });
+  it("one DM per person holds for DMs, plain and conversation", async () => {
+    await campaign({ match_type: "ANY" });
+    assert.equal((await dm("m1", "p1", "hello")).status, "enqueued");
+    assert.equal((await dm("m2", "p1", "do you have red?")).status, "skipped");
+    await db.query(`UPDATE automation_rules SET flow = $1`, [JSON.stringify(NEXT_NEXT)]);
+    assert.equal((await dm("m3", "p2", "hello")).status, "enqueued");
+    assert.equal((await dm("m4", "p2", "do you have red?")).status, "skipped");
+  });
+  it("someone who already got it from a comment isn't sent it again", async () => {
+    await campaign();
+    await comment("c1", "p1");
+    assert.equal((await dm("m1", "p1", "link please")).status, "skipped");
+  });
+  it("no button when there is nothing behind it", async () => {
+    await campaign({ quick_reply_label: "Send details", followup_text: null });
+    await dm("m1", "p1", "link please");
+    await send();
+    assert.equal(meta.to("p1")[0]!.body.message.quick_replies, undefined);
+  });
+});
+
+describe("checking posts for comments", () => {
+  it("one comment that can't be saved doesn't stop the ones after it", async () => {
+    await campaign();
+    await db.query(`INSERT INTO tracked_media (tenant_id, media_id, is_selected) VALUES ($1, 'post1', TRUE)`, [tenant.id]);
+    const c = (id: string, text: string) => ({ id, text, timestamp: new Date().toISOString(), from: { id: `p_${id}`, username: id } });
+    meta.answer = (q) =>
+      q.path.includes("/media?") ? { body: { data: [{ id: "post1", comments_count: 3 }] } }
+      : q.path.includes("/comments") ? { body: { data: [c("a", "link"), c("b", "link \u0000"), c("d", "link")] } } : undefined;
+    const s = await pollTenant(tenant);
+    assert.equal(s.enqueued, 2);
+    assert.equal(s.errors.length, 1);
+    assert.equal((await commentRow("d")).status, "QUEUED");
+    const post = (await rows(`SELECT last_polled_at FROM tracked_media WHERE media_id = 'post1'`))[0];
+    assert.equal(post.last_polled_at, null, "the post is read again next time");
+  });
+});
