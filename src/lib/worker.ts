@@ -132,6 +132,15 @@ export async function sendDueMessages(deadline = sendWindow()): Promise<void> {
   }
 }
 
+/** The same, for `after()`: a failure is logged, since the answer has already gone out. */
+export async function sendDueSoon(deadline: number): Promise<void> {
+  try {
+    await sendDueMessages(deadline);
+  } catch (err) {
+    console.error("after() sendDueMessages error:", err);
+  }
+}
+
 /** One batch. Jobs not started by the deadline go back to the queue untouched. */
 export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Promise<DrainSummary> {
   const claimedJobs = await withTransaction(async (client) => {

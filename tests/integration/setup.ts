@@ -35,7 +35,7 @@ const server = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
   const raw = Buffer.concat(chunks).toString();
-  const call: MetaCall = { method: req.method!, path: req.url!.replace("/v26.0", ""), body: raw ? JSON.parse(raw) : null };
+  const call: MetaCall = { method: req.method!, path: req.url!.replace("/v26.0", ""), body: raw.startsWith("{") ? JSON.parse(raw) : raw || null };
   const r = meta.answer?.(call) ?? {};
   if (r.delayMs) await new Promise((d) => setTimeout(d, r.delayMs));
   if (call.method === "POST" && (r.status ?? 200) < 400) meta.sent.push(call);
@@ -72,7 +72,8 @@ export function useTestApp() {
   beforeEach(async () => {
     meta.sent = [];
     meta.answer = null;
-    await db.query(`TRUNCATE tenants, clients, rate_limits, email_outbox RESTART IDENTITY CASCADE`);
+    later.length = 0;
+    await db.query(`TRUNCATE tenants, clients, rate_limits, email_outbox, oauth_states RESTART IDENTITY CASCADE`);
     const { encryptToken } = await import("@/lib/crypto");
     tenant = (
       await db.query<TenantRow>(
@@ -164,3 +165,19 @@ export async function asRequest<T>(call: () => Promise<T>): Promise<T> {
 }
 const later: Array<() => Promise<void>> = [];
 export const finish = async () => { for (const task of later.splice(0)) await task(); };
+
+/** Calls a route and reads its answer. `id` fills the address: /api/x/<id>, or { id, step } for two parts. */
+export async function call(
+  route: (req: any, ctx: any) => Promise<Response>, body?: unknown, id: string | Record<string, string> = "", query = "", headers: Record<string, string> = {}
+): Promise<{ status: number; json: any; res: Response }> {
+  const { NextRequest } = await import("next/server");
+  const req = new NextRequest(`https://app.example/x${query}`, {
+    method: body === undefined ? "GET" : "POST", headers: { "x-forwarded-for": "9.9.9.9", ...headers },
+    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
+  });
+  const res = await asRequest(() => route(req, { params: Promise.resolve(typeof id === "string" ? { id } : id) }));
+  const text = await res.text();
+  return { status: res.status, json: text.startsWith("{") ? JSON.parse(text) : text, res };
+}
+/** An id that looks right but belongs to nothing. */
+export const NOBODY = "6f1c1d8e-7a7b-4f0e-9a51-2f3b8f1b2c3d";

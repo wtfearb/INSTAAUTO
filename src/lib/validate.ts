@@ -37,6 +37,25 @@ export function isoDate(v: unknown, field: string): string | null {
   return d.toISOString();
 }
 
+/** A calendar day such as 2026-12-31, that really exists. */
+export function day(v: unknown, field: string): string | null {
+  const s = str(v, field);
+  if (!s) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) {
+    throw new InputError(`${field} must be a real date, like 2026-12-31`);
+  }
+  return s;
+}
+
+/** A phone number's digits for wa.me, or null when the country code is missing. */
+export function whatsappDigits(s: string): string | null {
+  const digits = s.replace(/\D/g, "");
+  // An Indian mobile number on its own: wa.me would open a chat with another country's number.
+  const noCountryCode = !s.trim().startsWith("+") && /^0?[6-9]\d{9}$/.test(digits);
+  return digits.length < 10 || digits.length > 15 || noCountryCode ? null : digits;
+}
+
 export function httpsUrl(v: unknown, field: string): string | null {
   const s = str(v, field, { max: 2000 });
   if (!s) return null;
@@ -88,10 +107,8 @@ export function destination(v: unknown, field: string): string | null {
   const s = str(v, field, { max: 500 });
   if (!s) return null;
   if (/^\+?[\d\s()-]{8,20}$/.test(s)) {
-    const digits = s.replace(/\D/g, "");
-    // An Indian mobile number on its own: wa.me would open a chat with another country's number.
-    const noCountryCode = !s.startsWith("+") && /^0?[6-9]\d{9}$/.test(digits);
-    if (digits.length < 10 || digits.length > 15 || noCountryCode) {
+    const digits = whatsappDigits(s);
+    if (!digits) {
       throw new InputError(`${field}: a WhatsApp number needs its country code, like +91 98765 43210`);
     }
     return `https://wa.me/${digits}`;

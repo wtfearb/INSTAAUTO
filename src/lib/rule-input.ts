@@ -15,7 +15,7 @@ export function parseMatchType(v: unknown): MatchType {
 /** The keyword to store: "*" when any comment counts. */
 export function checkKeyword(matchType: MatchType, keyword: string | null): string {
   if (matchType === "ANY") return keyword ?? "*";
-  if (!keyword) throw new InputError("Add a keyword, or choose 'any comment'");
+  if (!keyword?.replace(/[\s,]/g, "")) throw new InputError("Add a keyword, or choose 'any comment'");
   if (matchType === "REGEX") {
     try {
       new RegExp(keyword, "i");
@@ -24,6 +24,12 @@ export function checkKeyword(matchType: MatchType, keyword: string | null): stri
     }
   }
   return keyword;
+}
+
+export function checkDates(r: Pick<AutomationRuleRow, "starts_at" | "ends_at">): void {
+  if (r.starts_at && r.ends_at && new Date(r.ends_at) <= new Date(r.starts_at)) {
+    throw new InputError("The end must be after the start");
+  }
 }
 
 /** The plain first DM and its follow-up (campaigns without conversation steps). */

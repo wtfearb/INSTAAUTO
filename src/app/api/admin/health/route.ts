@@ -26,6 +26,7 @@ export async function GET() {
     const expiresAt = tenant.token_expires_at ? new Date(tenant.token_expires_at).getTime() : null;
     const tokenDaysLeft = expiresAt ? Math.floor((expiresAt - Date.now()) / DAY_MS) : null;
     if (tenant.token_status !== "ACTIVE") warnings.push("Instagram is disconnected. Reconnect it in Settings.");
+    else if (tokenDaysLeft !== null && tokenDaysLeft < 0) warnings.push("The Instagram connection has ended. Reconnect it in Settings.");
     else if (tokenDaysLeft !== null && tokenDaysLeft < 7) {
       warnings.push(`The Instagram connection ends in ${tokenDaysLeft} days. Reconnect or check the refresh job.`);
     }
@@ -61,7 +62,7 @@ export async function GET() {
         [tenant.id]
       ),
       query<{ n: number }>(
-        `SELECT COUNT(*)::int AS n FROM outbound_jobs WHERE tenant_id = $1 AND status IN ('NEEDS_REVIEW', 'DEAD_LETTER')`,
+        `SELECT COUNT(*)::int AS n FROM outbound_jobs WHERE tenant_id = $1 AND status = 'NEEDS_REVIEW'`,
         [tenant.id]
       ),
     ]);

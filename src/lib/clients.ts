@@ -326,7 +326,7 @@ export async function clientHealth(c: ClientRow): Promise<ClientHealth> {
             AND updated_at >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')) AS dms,
          (SELECT COALESCE(SUM(click_count), 0)::int FROM tracked_links WHERE tenant_id = $1
             AND last_clicked_at >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')) AS clicks,
-         (SELECT COUNT(*)::int FROM outbound_jobs WHERE tenant_id = $1 AND status IN ('FAILED', 'DEAD_LETTER')
+         (SELECT COUNT(*)::int FROM outbound_jobs WHERE tenant_id = $1 AND status = 'FAILED'
             AND updated_at >= NOW() - INTERVAL '6 hours') AS failed,
          (SELECT COUNT(*)::int FROM outbound_jobs WHERE tenant_id = $1 AND status = 'NEEDS_REVIEW') AS review`,
       [c.tenant_id]

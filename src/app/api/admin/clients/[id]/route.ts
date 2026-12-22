@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import { fail, readJson } from "@/lib/admin";
-import { InputError, int, str, uuidOrNull } from "@/lib/validate";
+import { day, InputError, int, str, uuidOrNull } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,11 +16,7 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   },
   price_note: (v) => str(v, "price_note", { max: 200 }),
   monthly_price_paise: (v) => int(v, "monthly_price_paise", 0, 10_000_000),
-  next_bill_on: (v) => {
-    const s = str(v, "next_bill_on", { max: 10 });
-    if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new InputError("next_bill_on must be YYYY-MM-DD");
-    return s;
-  },
+  next_bill_on: (v) => day(v, "Next bill date"),
   tenant_id: (v) => uuidOrNull(v, "tenant_id"),
 };
 
@@ -38,6 +34,10 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       }
     }
     if (sets.length === 0) throw new InputError("Nothing to change");
+    if (body.tenant_id) {
+      const account = await query(`SELECT 1 FROM tenants WHERE id = $1`, [body.tenant_id]);
+      if (account.rows.length === 0) throw new InputError("That Instagram account isn't connected here");
+    }
     const res = await query(`UPDATE clients SET ${sets.join(", ")}, updated_at = NOW() WHERE id = $1 RETURNING *`, vals);
     if (res.rows.length === 0) return NextResponse.json({ ok: false, error: "Client not found" }, { status: 404 });
     return NextResponse.json({ ok: true, client: res.rows[0] });

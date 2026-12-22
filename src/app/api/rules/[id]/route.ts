@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
+import { readJson } from "@/lib/admin";
 import { parseFlow } from "@/lib/flow";
-import { checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
+import { checkDates, checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
 import { getPrimaryTenant } from "@/lib/tenant";
 import { bool, destination, errorResponse, InputError, int, isoDate, requireId, str, uuidOrNull } from "@/lib/validate";
 
@@ -40,7 +41,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
   try {
     const id = requireId((await context.params).id);
     const tenant = await getPrimaryTenant();
-    const body = (await req.json()) as Record<string, unknown>;
+    const body = await readJson(req);
     const changes: Partial<AutomationRuleRow> = {};
     for (const [key, parse] of Object.entries(EDITABLE)) {
       if (key in body) Object.assign(changes, { [key]: parse(body[key]) });
@@ -59,6 +60,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     if ("match_type" in changes || "trigger_keyword" in changes) {
       changes.trigger_keyword = checkKeyword(next.match_type, next.trigger_keyword);
     }
+    if ("starts_at" in changes || "ends_at" in changes) checkDates(next);
     const plain = flow === undefined ? !current.flow : flow === null;
     if (plain && PLAIN_DM_PARTS.some((k) => k in body)) checkPlainDm(next);
     if ("product_id" in changes) await checkProduct(next.product_id, tenant.id);

@@ -33,7 +33,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       throw new InputError("action must be mark_sent or cancel");
     }
     const res = await query<OutboundJobRow>(
-      `UPDATE outbound_jobs SET status = $3, last_error = $4, updated_at = NOW()
+      `UPDATE outbound_jobs SET status = $3, last_error = $4,
+         sent_at = CASE WHEN $3 = 'SENT' THEN COALESCE(sent_at, updated_at) END, updated_at = NOW()
        WHERE tenant_id = $1 AND id = $2 AND status IN ('NEEDS_REVIEW', 'FAILED', 'DEAD_LETTER', 'PENDING')
        RETURNING *`,
       [tenant.id, jobId, newStatus, note]

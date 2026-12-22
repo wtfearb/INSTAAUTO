@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
+import { readJson } from "@/lib/admin";
 import { describeMessage, parseFlow, type Flow } from "@/lib/flow";
-import { checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
+import { checkDates, checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
 import { getPrimaryTenant } from "@/lib/tenant";
 import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
 
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
     if (!tenant) {
       throw new InputError("Connect the Instagram account first");
     }
-    const b = (await req.json()) as Record<string, unknown>;
+    const b = await readJson(req);
     const matchType = parseMatchType(b.match_type ?? "CONTAINS");
     const keyword = checkKeyword(matchType, str(b.trigger_keyword, "trigger_keyword", { max: 200 }));
     // A conversation flow (buttons, cards, steps) replaces the plain first DM when given.
@@ -50,6 +51,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const dates = { starts_at: isoDate(b.starts_at, "starts_at"), ends_at: isoDate(b.ends_at, "ends_at") };
+    checkDates(dates);
+
     const res = await query<AutomationRuleRow>(
       `INSERT INTO automation_rules (
          tenant_id, name, media_id, trigger_keyword, match_type, dm_text, followup_text,
@@ -71,8 +75,8 @@ export async function POST(req: NextRequest) {
         bool(b.auto_send, "auto_send") ?? true,
         bool(b.once_per_user, "once_per_user") ?? true,
         int(b.max_per_hour, "max_per_hour", 1, 750),
-        isoDate(b.starts_at, "starts_at"),
-        isoDate(b.ends_at, "ends_at"),
+        dates.starts_at,
+        dates.ends_at,
         bool(b.is_active, "is_active") ?? true,
         destinationUrl,
         flow ? JSON.stringify(flow) : null,

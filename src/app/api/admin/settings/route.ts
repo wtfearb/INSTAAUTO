@@ -1,12 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { TenantSettingsRow } from "@/db/types";
 import { fail, readJson, requireTenant } from "@/lib/admin";
 import { getSettings } from "@/lib/tenant";
-import { bool, httpsUrl, InputError, int, str } from "@/lib/validate";
+import { sendDueSoon, sendWindow } from "@/lib/worker";
+import { bool, httpsUrl, InputError, int, str, whatsappDigits } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET() {
   try {
@@ -42,8 +44,8 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   whatsapp_number: (v) => {
     const s = str(v, "WhatsApp number", { max: 20 });
     if (!s) return null;
-    const digits = s.replace(/[^\d]/g, "");
-    if (digits.length < 10 || digits.length > 15) {
+    const digits = whatsappDigits(s);
+    if (!digits) {
       throw new InputError("WhatsApp number must include the country code, like 919876543210");
     }
     return digits;
@@ -51,6 +53,7 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
 };
 
 export async function PATCH(req: NextRequest) {
+  const deadline = sendWindow();
   try {
     const tenant = await requireTenant();
     if (tenant instanceof NextResponse) return tenant;
@@ -71,12 +74,13 @@ export async function PATCH(req: NextRequest) {
       values
     );
     if (body.paused === false) {
-      // Messages held back by the pause go out on the next run instead of waiting out their delay.
+      // Messages held back by the pause go out now instead of waiting out their delay.
       await query(
         `UPDATE outbound_jobs SET scheduled_for = NOW(), updated_at = NOW()
          WHERE tenant_id = $1 AND status = 'PENDING' AND last_error = 'Sending is paused in settings'`,
         [tenant.id]
       );
+      after(() => sendDueSoon(deadline));
     }
     return NextResponse.json({ ok: true, settings: res.rows[0] });
   } catch (err) {

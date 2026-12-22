@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import { fail, readJson } from "@/lib/admin";
-import { InputError, str, uuidOrNull } from "@/lib/validate";
+import { day, InputError, str, uuidOrNull } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,9 +29,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       sets.push(`note = $${vals.length}`);
     }
     if ("due_on" in body) {
-      const d = str(body.due_on, "due_on", { max: 10 });
-      if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new InputError("due_on must be YYYY-MM-DD");
-      vals.push(d);
+      vals.push(day(body.due_on, "Target date"));
       sets.push(`due_on = $${vals.length}`);
     }
     if (sets.length === 0) throw new InputError("Nothing to change");

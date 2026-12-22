@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
     const res = await query<OrderRow & { ig_username: string | null; rule_name: string | null }>(
       `SELECT o.id, o.public_id, o.product_title, o.buyer_name, o.buyer_email, o.buyer_phone, o.amount_paise,
               o.currency, o.gateway, o.gateway_order_id, o.gateway_payment_id, o.status, o.paid_at, o.created_at,
-              l.username AS ig_username, r.name AS rule_name
+              l.username AS ig_username, COALESCE(NULLIF(r.name, ''), r.trigger_keyword) AS rule_name
        FROM orders o
        LEFT JOIN tracked_links l ON l.token = o.link_token
        LEFT JOIN automation_rules r ON r.id = l.rule_id
