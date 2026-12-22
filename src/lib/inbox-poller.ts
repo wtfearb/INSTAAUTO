@@ -111,7 +111,13 @@ async function readChat(
       isEcho: false,
       isQuickReply: false,
       quickReplyPayload: null,
-      rawPayload: { source: "inbox", created_time: m.created_time },
+      // Same shape as a webhook message, so the two can be compared (see seenFromOtherSource).
+      rawPayload: {
+        source: "inbox",
+        sender: { id: chat.igsid },
+        timestamp: new Date(m.created_time).getTime(),
+        message: { text: m.message ?? "" },
+      },
       tapsOnly: true,
     });
     if (res.status === "enqueued") summary.enqueued += res.jobsCreated;

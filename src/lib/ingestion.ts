@@ -371,15 +371,9 @@ export async function ingestCommentEvent(input: CommentIngestionInput): Promise<
     }
 
     if (rule.once_per_user && input.commenterIgsid) {
-      const prior = await client.query(
-        `SELECT 1 FROM comments
-         WHERE tenant_id = $1 AND igsid = $2 AND rule_id = $3 AND comment_id <> $4
-           AND status IN ('QUEUED', 'SENT')
-         LIMIT 1`,
-        [tenant.id, input.commenterIgsid, rule.id, input.commentId]
-      );
-      if (prior.rows.length > 0) {
-        const reason = "Already sent this campaign to this person";
+      await lockPersonForRule(client, input.commenterIgsid, rule.id);
+      if (await alreadyGotCampaign(client, tenant.id, input.commenterIgsid, rule.id, input.commentId)) {
+        const reason = "This person already has this campaign (sent or waiting)";
         await setCommentStatus(client, tenant.id, input.commentId, "SKIPPED", rule.id, reason);
         return { status: "skipped", jobsCreated: 0, reason };
       }
@@ -405,6 +399,57 @@ export async function ingestCommentEvent(input: CommentIngestionInput): Promise<
     );
     return { status: "enqueued", jobsCreated };
   });
+}
+
+/** Webhook and inbox times for one tap differ by less than this (the inbox shows whole seconds). */
+const SAME_TAP_MS = 5000;
+
+/**
+ * True when this message was already handled from the other source. Meta gives a tap one id in the
+ * webhook and another in the inbox, so the id alone can't tell; person, words and time can.
+ */
+async function seenFromOtherSource(client: PoolClient, tenantId: string, input: MessageIngestionInput): Promise<boolean> {
+  const sentAt = Number(input.rawPayload.timestamp);
+  if (!Number.isFinite(sentAt) || sentAt <= 0) return false;
+  const other = await client.query(
+    `SELECT 1 FROM webhook_events
+     WHERE tenant_id = $1 AND event_type IN ('MESSAGE', 'POSTBACK') AND event_id <> $2
+       AND processed_at > NOW() - INTERVAL '1 day'
+       AND (payload->>'source' IS NOT DISTINCT FROM 'inbox') <> $3
+       AND payload->'sender'->>'id' = $4
+       AND LOWER(TRIM(COALESCE(payload->'message'->>'text', payload->'postback'->>'title', ''))) = LOWER(TRIM($5))
+       AND ABS((payload->>'timestamp')::numeric - $6::numeric) < $7
+     LIMIT 1`,
+    [tenantId, input.messageId, input.rawPayload.source === "inbox", input.senderIgsid, input.text, sentAt, SAME_TAP_MS]
+  );
+  return other.rows.length > 0;
+}
+
+/** One at a time for this person and campaign, until the transaction ends. */
+async function lockPersonForRule(client: PoolClient, igsid: string, ruleId: string): Promise<void> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`${ruleId}:${igsid}`]);
+}
+
+/** Has this person already been sent this campaign, or is it waiting to be sent or approved? */
+async function alreadyGotCampaign(
+  client: PoolClient,
+  tenantId: string,
+  igsid: string,
+  ruleId: string,
+  exceptCommentId: string | null
+): Promise<boolean> {
+  const prior = await client.query(
+    `SELECT 1 FROM comments
+     WHERE tenant_id = $1 AND igsid = $2 AND rule_id = $3 AND comment_id IS DISTINCT FROM $4
+       AND status IN ('QUEUED', 'SENT', 'AWAITING_APPROVAL')
+     UNION ALL
+     SELECT 1 FROM outbound_jobs
+     WHERE tenant_id = $1 AND job_type = 'DM_REPLY' AND recipient_ref = $2 AND payload->>'rule_id' = $3::text
+       AND status IN ('PENDING', 'PROCESSING', 'SENT', 'NEEDS_REVIEW')
+     LIMIT 1`,
+    [tenantId, igsid, ruleId, exceptCommentId]
+  );
+  return prior.rows.length > 0;
 }
 
 function normalizeReply(text: string): string {
@@ -478,6 +523,11 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
       )
     ).rows[0]!;
 
+    // Checked after the row above is locked, so the webhook and the inbox check can't both pass.
+    if (await seenFromOtherSource(client, tenant.id, input)) {
+      return { status: "duplicate", jobsCreated: 0, reason: "Already handled" };
+    }
+
     // Conversation flows: a tap on a step button or quick reply carries F:<campaign>:<step>.
     // When only the words arrive (the inbox shows a tap as a message with the button's label),
     // match them against the buttons of the step this person last received.
@@ -540,7 +590,7 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
     // Bug fix: a "YES" reply or a tap on the quick reply used to get no answer.
     let followupRuleId: string | null = null;
     const qp = input.quickReplyPayload ?? "";
-    if (qp.startsWith("RULE:")) {
+    if (/^RULE:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(qp)) {
       followupRuleId = qp.slice("RULE:".length);
     } else if (plainButtonRuleId) {
       followupRuleId = plainButtonRuleId;
@@ -629,6 +679,17 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
       return { status: "no_rule_matched", jobsCreated: 0 };
     }
 
+    // The campaign's own switches count here too, not only for comments.
+    if (!match.rule.auto_send) {
+      return { status: "skipped", jobsCreated: 0, reason: "This campaign waits for approval" };
+    }
+    if (match.rule.once_per_user) {
+      await lockPersonForRule(client, input.senderIgsid, match.rule.id);
+      if (await alreadyGotCampaign(client, tenant.id, input.senderIgsid, match.rule.id, null)) {
+        return { status: "skipped", jobsCreated: 0, reason: "This person already has this campaign" };
+      }
+    }
+
     if (match.rule.flow) {
       const jobs = await enqueueFlowStep(
         client, tenant, match.rule, match.rule.flow.start, input.senderIgsid, conv.ig_username, input.messageId
@@ -654,7 +715,7 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
             { link: linkToken ? linkUrl(linkToken) : null, username: conv.ig_username },
             true
           ),
-          quick_reply_label: match.rule.quick_reply_label,
+          quick_reply_label: match.rule.followup_text?.trim() ? match.rule.quick_reply_label : null,
           quick_reply_payload: `RULE:${match.rule.id}`,
           igsid: input.senderIgsid,
           rule_id: match.rule.id,
