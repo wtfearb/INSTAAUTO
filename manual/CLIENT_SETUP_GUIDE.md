@@ -126,8 +126,9 @@ Open `https://DOMAIN/admin` and sign in on the login page with the `ADMIN_PASSWO
    This is the real check that Standard Access works for buyers; do not skip it.
 2. Approve it in **Comments**, check the DM arrives with the link, open it, buy with test keys.
 3. If the campaign has reply buttons, tap one in the new DM. The next messages should arrive within a few seconds. If the
-   queue shows subcode 2534022, check section 7, step 3 first. On 22 Dec 2026 this worked for an account with the
-   Instagram Tester role; it is not confirmed yet for people with no role, who may need the app published or App Review.
+   queue shows subcode 2534022, check section 7, step 3 first. On 22 Dec 2026 this worked on an unpublished app for a
+   tester and for two accounts with no role. Meta's docs say Standard Access only covers people with a role, so repeat
+   this test for every client.
 4. Check **Orders**, the access link on the order page, and the funnel numbers on **Overview**.
 5. Switch the payment keys to live, buy once for ₹1 to ₹10 with a real product, refund it from the gateway dashboard.
 6. Turn on auto-send in the campaign.

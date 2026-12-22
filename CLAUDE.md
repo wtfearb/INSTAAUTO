@@ -15,7 +15,9 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
 
 ## Commands
 - `npm run dev` starts the app on :3000
-- `npm run typecheck` and `npx tsx scripts/test-flow.ts` (conversation DM checks, no database) before every commit
+- `npm run typecheck`, `npm test` and `npx tsx scripts/test-flow.ts` (conversation DM checks, no database) before every commit.
+  `npm test` runs `tests/unit` (needs nothing running) and `tests/integration` (real code on a throwaway database it makes
+  and drops on the local Postgres, with a pretend Meta inside the test). Fix a bug by adding a failing test there first
 - `npm run lint` does not work yet: ESLint was never set up, so it only opens a setup question
 - `npm run build` before anything that will be deployed
 - End-to-end tests run locally against a Meta stand-in and a local Postgres, never real Meta:
@@ -26,6 +28,7 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
      `phase3.ts` (store off, `ALLOW_LOG_MAIL=1`), `phase5-flows.ts` (conversation DMs and the inbox tap check),
      `phase4.ts` (email; app started with `MAIL_MODE=resend` and Resend pointed at the stub, see the file header),
      `phase6-admin-login.ts` (admin login page), `phase7-taps.ts` (plain campaign button taps, slow inbox, link clicks),
+     `phase8-reliability.ts` (one bad event in a webhook call, messages that go out by themselves),
      `phase2.ts` (only with `STORE_ENABLED=1` and test payment values)
 - `npm run test:webhook` sends a signed sample webhook
 
@@ -38,8 +41,8 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
 - `src/lib/inbox-poller.ts` and `src/app/api/cron/poll-inbox`: the inbox tap check, run every minute. It is the backup
   for taps whose webhook doesn't arrive
 - Every client's Meta app needs webhooks on (`messages`, `messaging_postbacks`, and Webhook Subscription for the
-  account). Without them Meta refused replies after a tap (code 10 / 2534022); with them a tester's tap was answered
-  in seconds, even on an unpublished app (22 Dec 2026). People with no role on the app are not tested yet.
+  account). Without them Meta refused replies after a tap (code 10 / 2534022); with them taps were answered in
+  seconds on an unpublished app, for a tester and for two accounts with no role on it (22 Dec 2026).
   Steps: `manual/CLIENT_SETUP_GUIDE.md` section 7
 - `src/lib/rule-engine.ts`, `funnel.ts`, `clients.ts`, `client-steps.ts`: automation rules, DM links, client setup
 - `src/middleware.ts`, `src/lib/admin-session.ts`: admin access. `/admin/login` sets a signed 7-day cookie; scripts and
