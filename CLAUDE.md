@@ -35,7 +35,8 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
 ## Where things are
 - `src/app/api/webhooks/instagram`: Meta webhook (fast ack, then drain)
 - `src/app/api/worker/drain`, `src/app/api/cron/*`: queue worker and cron entry points
-- `src/lib/meta-api.ts` Graph API client, `ingestion.ts` webhook and poll intake, `worker.ts` outbound queue
+- `src/lib/meta-api.ts` Graph API client, `ingestion.ts` webhook and poll intake, `worker.ts` outbound queue,
+  `limits.ts` hourly limit, holds when Instagram pushes back, and the owner's alert email
 - `src/lib/flow.ts`: conversation DMs, meaning a campaign's steps of text, buttons, quick replies, cards, pictures
   and pauses, plus Instagram's limits. Editor, phone preview and templates: `src/components/admin/FlowEditor.tsx`
 - `src/lib/inbox-poller.ts` and `src/app/api/cron/poll-inbox`: the inbox tap check, run every minute. It is the backup
@@ -44,11 +45,12 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
   account). Without them Meta refused replies after a tap (code 10 / 2534022); with them taps were answered in
   seconds on an unpublished app, for a tester and for two accounts with no role on it (22 Dec 2026).
   Steps: `manual/CLIENT_SETUP_GUIDE.md` section 7
-- `src/lib/rule-engine.ts`, `funnel.ts`, `clients.ts`, `client-steps.ts`: automation rules, DM links, client setup
+- `src/lib/rule-engine.ts` (campaign matching) with `comment-words.ts` (whole words, typing slips, ready-made phrases), `funnel.ts`, `clients.ts`, `client-steps.ts`: automation rules, DM links, client setup
 - `src/middleware.ts`, `src/lib/admin-session.ts`: admin access. `/admin/login` sets a signed 7-day cookie; scripts and
   tests may send the password as a Basic Auth header instead
 - `src/lib/payments/`: Razorpay, Cashfree and a stub (store is off unless `STORE_ENABLED=1`)
-- `src/db/`: pg pool and types. `supabase/migrations/`: numbered SQL migrations, 0001 to 0006 (0006 adds conversation DMs)
+- `src/db/`: pg pool and types. `supabase/migrations/`: numbered SQL migrations, 0001 to 0007 (0006 adds conversation DMs,
+  0007 sending limits and the phrase switch)
 - `manual/`: architecture, incidents (INC-01 to INC-10) and the client setup guide
 
 ## Non-negotiables (each fixed a real production incident; details in manual/README.md section 3)

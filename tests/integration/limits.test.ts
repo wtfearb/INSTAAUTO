@@ -98,6 +98,19 @@ describe("when Instagram says 'too fast'", () => {
     }
     assert.deepEqual([...new Set(await statuses())], ["PENDING"]);
   });
+  for (const [what, code, sub] of [["deleted their comment", 100, 33], ["archived the chat", ...ARCHIVED]] as const) {
+    it(`the hold ends even if the first message is for someone who ${what}`, async () => {
+      await campaign();
+      for (const n of [1, 2, 3]) await comment(`c${n}`, `p${n}`);
+      meta.answer = () => refuse(613);
+      await sendAll();
+      await pass(16);
+      meta.answer = (c) => (c.body?.recipient?.comment_id === "c1" ? refuse(code, sub) : undefined);
+      await sendAll();
+      assert.deepEqual(dmsTo(), ["c2", "c3"]);
+      assert.equal((await hold()).hold_count, 0);
+    });
+  }
   it("two senders refused at the same moment count as one hold", async () => {
     await campaign();
     for (const n of [1, 2]) await comment(`c${n}`, `p${n}`);

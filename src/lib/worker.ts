@@ -315,6 +315,14 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
       summary.sent += 1;
     } catch (err) {
       if (err instanceof MetaApiError) {
+        const isTooFast = TOO_FAST.has(err.code ?? 0) || err.httpStatus === 429;
+        const unclear = err.httpStatus >= 500 || UNCLEAR.has(err.code ?? 0);
+        let probe = slot.probe;
+        if (probe === "ALL" && !isTooFast && !unclear) {
+          // Instagram answered about this message, not about speed, so that hold is over.
+          await endHold(tenant.id);
+          probe = null;
+        }
         const errDesc = `Meta error code=${err.code ?? "unknown"} subcode=${err.subcode ?? "none"}: ${err.message}`;
 
         // An earlier try got no clear answer, and Meta now says the reply is there: it was sent.
@@ -348,15 +356,15 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
           continue;
         }
 
-        if (TOO_FAST.has(err.code ?? 0) || err.httpStatus === 429) {
-          await tooFast(job, slot.probe, errDesc);
+        if (isTooFast) {
+          await tooFast(job, probe !== null, errDesc);
           tellOwner.add(tenant);
           summary.retried += 1;
           continue;
         }
 
         if (err.subcode === CHAT_REFUSED && job.job_type === "PRIVATE_REPLY") {
-          const what = await chatRefused(job, slot.probe, errDesc);
+          const what = await chatRefused(job, probe !== null, errDesc);
           if (what === "held") tellOwner.add(tenant);
           if (what !== "gave up") {
             summary.retried += 1;
@@ -374,7 +382,6 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
           continue;
         }
 
-        const unclear = err.httpStatus >= 500 || UNCLEAR.has(err.code ?? 0);
         if (unclear) {
           const delay = GENERIC_BACKOFF_SECONDS[job.attempts - 1];
           if (delay !== undefined && job.job_type === "PRIVATE_REPLY") {

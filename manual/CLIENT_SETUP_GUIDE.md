@@ -24,7 +24,7 @@ Plan about 2 hours for the first client. Steps marked **(client)** need the clie
 ## 2. Database (Supabase)
 
 1. Create a Supabase project (region close to India, for example Mumbai).
-2. In SQL editor, run `supabase/migrations/0001_initial_schema.sql`, then `0002_production_funnel.sql`, in that order.
+2. In SQL editor, run every file in `supabase/migrations/` in number order, from `0001` to `0007`.
 3. Copy the **Transaction pooler** connection string (port 6543) into `DATABASE_URL`.
 
 ## 3. Meta app (client)
@@ -143,6 +143,12 @@ Open `https://DOMAIN/admin` and sign in on the login page with the `ADMIN_PASSWO
 
 - **Pause everything**: Settings → paused. Jobs wait and resume when unpaused.
 - **Queue**: "Check this" means the send may or may not have gone; look in Instagram before retrying.
+- **DMs waiting**: at the hourly limit, or when Instagram limits the account, DMs wait and go out later, oldest first.
+  Overview says how many and for how long, and OWNER_EMAIL gets an email, at most one every 6 hours. The limit is in
+  Settings.
+- **Which comments count**: the keyword as a whole word, with small slips ("lnik"). With the campaign's phrase switch on,
+  also "i want it", "send me" or "kaha milega". Comments nothing matched say "No campaign matched"; add their words to
+  the keywords if they should count.
 - **Meta limits**: one private reply per comment, within 7 days of the comment; about 750 DMs an hour per account.
 - **Instagram Login tokens** last 60 days and refresh daily by cron; Overview warns before they run out.
 - **Data deletion requests**: delete that person's rows by Instagram username:

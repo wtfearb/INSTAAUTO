@@ -15,8 +15,8 @@ export interface PaceLimits {
   perHour: number;
 }
 
-/** A place to send now (`probe`: the one message that tests whether a hold is over), or a wait. */
-export type Slot = { ok: true; probe: boolean } | { ok: false; wait: number; reason: string; tellOwner: boolean };
+/** A place to send now (`probe`: this is the one message that tests whether that hold is over), or a wait. */
+export type Slot = { ok: true; probe: HoldKind | null } | { ok: false; wait: number; reason: string; tellOwner: boolean };
 
 type HoldKind = TenantSettingsRow["hold_kind"];
 
@@ -133,7 +133,7 @@ export async function reserveSlot(job: OutboundJobRow, limits: PaceLimits): Prom
       ]);
     }
     await client.query(`UPDATE outbound_jobs SET sent_at = NOW() WHERE id = $1`, [job.id]);
-    return { ok: true, probe: Boolean(held) };
+    return { ok: true, probe: held?.hold_kind ?? null };
   });
 }
 

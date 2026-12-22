@@ -3,6 +3,7 @@ paths:
   - "src/lib/meta-api.ts"
   - "src/lib/ingestion.ts"
   - "src/lib/worker.ts"
+  - "src/lib/limits.ts"
   - "src/lib/poller.ts"
   - "src/lib/inbox-poller.ts"
   - "src/lib/flow.ts"
@@ -21,8 +22,13 @@ paths:
 - Keep `export const maxDuration = 60` on the webhook, worker drain, poll-comments and poll-inbox routes.
 - Worker: sweep stale PROCESSING locks older than 5 minutes before `FOR UPDATE SKIP LOCKED` claims,
   claim at most 10, and commit and release the DB transaction before any Meta HTTP call.
-- Retry rate limits (code 4, 17, 32, HTTP 429) with backoff 4s, 8s, 16s. Fail permanently on
-  code 10 / subcode 2534022 (24-hour window closed) and code 100. Mark the tenant expired on code 190 (INC-03).
+- Never drop a DM because of a limit or a block (`src/lib/limits.ts`). "Too fast" or "restricted" (4, 17, 32, 368, 613,
+  80002, HTTP 429) holds the whole account 15, 30, then 60 minutes. 100 / 2534001 from three different people in a row
+  holds only comment DMs, 30 then 60 minutes. After a hold one message goes first. No quick retries: they make it worse.
+- The hourly limit counts only first DMs to comments (`PRIVATE_REPLY`), never replies after a tap. Oldest first.
+- Fail permanently on code 10 / subcode 2534022 (24-hour window closed) and on other code 100 answers. Codes 1 and 2 and
+  HTTP 5xx are unclear: retry a private reply (Meta allows only one), anything else goes to NEEDS_REVIEW.
+  Mark the tenant expired on code 190 (INC-03).
 - The webhook handler returns 200 fast and drains with `after()`; no Meta calls before the ack.
 - Conversation DMs: the first step is the private reply to the comment, so it must be one message with no pause.
   Later steps go out only after a tap. Step buttons carry `F:<ruleId>:<stepId>`; every link button uses a tracked link.

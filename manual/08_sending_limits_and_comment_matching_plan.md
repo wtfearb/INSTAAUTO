@@ -1,6 +1,6 @@
 # 08. Plan: sending limits and comment matching
 
-Status: approved by the owner on 22 Dec 2026, without AI. Being built on the branch `rigorous-tests`.
+Status: approved by the owner on 22 Dec 2026, without AI. Built on the branch `rigorous-tests`; not live yet.
 
 ## Why
 
@@ -23,11 +23,11 @@ same day, without Instagram blocking the account, and people who ask in their ow
 - "Conversation not available" (100 / 2534001) from 3 different people within 10 minutes, with no DM delivered in
   between: treat it as a block. Stop comment DMs for 30 minutes and put those 3 back in the queue too. From one or two
   people it is only about them: try once more later, then mark it failed.
-- After a hold, send **one** DM first. If it goes through, carry on. If it is refused, hold again: 30 minutes, then 60,
-  and 60 from then on.
+- After a hold, send **one** DM first. If it goes through, carry on. If it is refused, hold again for longer, up to 60
+  minutes at a time.
 - A held DM never uses up its tries. It is given up only when the comment is 7 days old, which is Meta's own limit.
 - **Oldest first.** Today a new comment can take a free place before an older one that is waiting.
-- Admin shows: "Instagram is limiting this account. 40 DMs are waiting. Next try at 6:45 pm."
+- Admin shows: "Instagram is limiting this account. 40 DMs are waiting. Next try in about 12 minutes."
 
 ### Is "the same day" possible?
 
@@ -46,7 +46,7 @@ night, or a block by Instagram that lasts many hours. Nothing we build can send 
 - Default 90 comment DMs an hour (was 600), changeable from 1 to 750 in Settings.
 - Only comment DMs count. Replies after a button tap no longer wait behind this limit. The limit per minute stays.
 - When DMs start waiting, email OWNER_EMAIL and show a notice in admin with a link to Settings:
-  "Hourly limit of 90 reached. 110 DMs are waiting. At this speed the last one goes out at about 8:10 pm.
+  "Hourly limit of 90 reached. 110 DMs are waiting. At this speed the last one goes out in about 2 hours.
   You can raise the limit." At most one email every 6 hours. The same email is used for a block.
 - The email also says that a higher limit raises the chance of a block.
 
