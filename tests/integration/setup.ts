@@ -2,7 +2,9 @@
  * Runs the real library and route code against a throwaway database on the local Postgres and a
  * pretend Meta inside the test. Each test file gets its own database, made from the migrations and
  * dropped at the end. It refuses to start on anything but this computer.
+ * Import this file before any route: Next looks for AsyncLocalStorage as soon as it loads.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -11,6 +13,8 @@ import { after, before, beforeEach } from "node:test";
 import { Client } from "pg";
 import type { Flow } from "@/lib/flow";
 import type { TenantRow } from "@/db/types";
+
+Object.assign(globalThis, { AsyncLocalStorage });
 
 export const IG = "17841400000000000";
 const SERVER = process.env.TEST_PG ?? "postgresql://postgres@127.0.0.1:54329";
@@ -148,3 +152,15 @@ export const NEXT_NEXT: Flow = {
     { id: "s3", blocks: [{ type: "text", text: "Three" }] },
   ],
 };
+
+/**
+ * Calls a route the way Next does, so that work it leaves for after the answer is allowed. That work
+ * runs when the test calls `finish`.
+ */
+export async function asRequest<T>(call: () => Promise<T>): Promise<T> {
+  const { workAsyncStorage } = await import("next/dist/server/app-render/work-async-storage.external");
+  const store = { afterContext: { after: (task: unknown) => { later.push(task as () => Promise<void>); } } };
+  return workAsyncStorage.run(store as never, call);
+}
+const later: Array<() => Promise<void>> = [];
+export const finish = async () => { for (const task of later.splice(0)) await task(); };

@@ -2,8 +2,8 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { CommentRow, CommentStatus } from "@/db/types";
 import { fail, readJson, requireTenant } from "@/lib/admin";
-import { actOnComment, type ActionResult } from "@/lib/comment-actions";
-import { InputError, int, uuidOrNull } from "@/lib/validate";
+import { actOnComment, requireConnected, whyWaiting, type ActionResult } from "@/lib/comment-actions";
+import { InputError, int, requireId, uuidOrNull } from "@/lib/validate";
 import { sendDueMessages, sendWindow } from "@/lib/worker";
 
 export const runtime = "nodejs";
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
     }
     values.push(limit);
     const res = await query<CommentRow & { rule_name: string | null; post_caption: string | null }>(
-      `SELECT c.*, r.name AS rule_name, m.caption AS post_caption
+      `SELECT c.*, COALESCE(NULLIF(r.name, ''), r.trigger_keyword) AS rule_name, m.caption AS post_caption
        FROM comments c
        LEFT JOIN automation_rules r ON r.id = c.rule_id
        LEFT JOIN tracked_media m ON m.tenant_id = c.tenant_id AND m.media_id = c.media_id
@@ -75,14 +75,19 @@ export async function POST(req: NextRequest) {
     if (action !== "approve" && action !== "skip") throw new InputError("action must be approve or skip");
     if (!Array.isArray(body.ids) || body.ids.length === 0) throw new InputError("Choose at least one comment");
     if (body.ids.length > 100) throw new InputError("At most 100 comments at a time");
-    const ids = body.ids.map((v, i) => uuidOrNull(v, `ids[${i}]`)!);
+    const ids = body.ids.map(requireId);
     const ruleId = uuidOrNull(body.rule_id, "rule_id");
+
+    const disconnected = action === "approve" ? requireConnected(tenant) : null;
+    if (disconnected) return disconnected;
 
     const results: ActionResult[] = [];
     for (const id of ids) {
       results.push(await actOnComment(tenant, id, action, ruleId));
     }
+    let waiting: string | null = null;
     if (action === "approve" && results.some((r) => r.ok)) {
+      waiting = await whyWaiting(tenant);
       after(async () => {
         try {
           await sendDueMessages(deadline);
@@ -96,6 +101,7 @@ export async function POST(req: NextRequest) {
       done: results.filter((r) => r.ok).length,
       failed: results.filter((r) => !r.ok).length,
       results,
+      waiting,
     });
   } catch (err) {
     return fail(err);

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { api, Badge, Button, Card, ErrorLine, inputCls, shortText, timeAgo } from "./ui";
+import { campaignFor, type CampaignOption } from "@/lib/campaign-choice";
+import { api, Badge, Button, Card, ErrorLine, inputCls, shortText, timeAgo, useNewest } from "./ui";
 
 interface CommentItem {
   id: string;
@@ -19,8 +20,7 @@ interface CommentItem {
   post_caption: string | null;
 }
 
-interface Rule {
-  id: string;
+interface Rule extends CampaignOption {
   name: string;
   trigger_keyword: string;
 }
@@ -34,17 +34,33 @@ const FILTERS: Array<{ key: string; label: string }> = [
   { key: "FAILED", label: "Failed" },
 ];
 
+/** "@riya, @tara and 3 more" */
+function names(list: CommentItem[]): string {
+  const shown = list.slice(0, 3).map((c) => `@${c.username ?? "unknown"}`).join(", ");
+  return list.length > 3 ? `${shown} and ${list.length - 3} more` : shown;
+}
+
+const canAct = (c: CommentItem) => ["NEW", "AWAITING_APPROVAL", "SKIPPED"].includes(c.status);
+
 export default function CommentsTab() {
   const [filter, setFilter] = useState("AWAITING_APPROVAL");
   const [items, setItems] = useState<CommentItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [rules, setRules] = useState<Rule[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [ruleForSkipped, setRuleForSkipped] = useState("");
+  /** Campaigns picked by hand, per comment. */
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  /** Comments where Send was pressed before a campaign was chosen. */
+  const [needsPick, setNeedsPick] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  /** What the last Send or Skip did. Stays through the reload that follows it. */
+  const [result, setResult] = useState<{ done: string | null; problem: string | null }>({ done: null, problem: null });
   const [busy, setBusy] = useState(false);
 
+  const newest = useNewest();
+
   const load = useCallback(async () => {
+    const isNewest = newest();
     setError(null);
     try {
       const [c, r] = await Promise.all([
@@ -53,44 +69,72 @@ export default function CommentsTab() {
         ),
         api<{ rules: Rule[] }>(`/api/rules`),
       ]);
+      if (!isNewest()) return;
       setItems(c.comments);
       setCounts(c.counts);
       setRules(r.rules);
-      setChosen(new Set());
+      const still = new Set(c.comments.filter(canAct).map((x) => x.id));
+      setChosen((prev) => new Set([...prev].filter((id) => still.has(id))));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load comments");
+      if (isNewest()) setError(e instanceof Error ? e.message : "Failed to load comments");
     }
-  }, [filter]);
+  }, [filter, newest]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const campaignOf = (c: CommentItem) => picked[c.id] ?? campaignFor(c, rules);
+
   async function act(action: "approve" | "skip", ids: string[]) {
-    if (ids.length === 0) return;
+    const wanted = items.filter((c) => ids.includes(c.id));
+    const missing = action === "approve" ? wanted.filter((c) => !campaignOf(c)) : [];
+    setNeedsPick(new Set(missing.map((c) => c.id)));
+    setResult({ done: null, problem: missing.length > 0 ? `Choose a campaign for ${names(missing)} first, then press Send.` : null });
+    const ready = wanted.filter((c) => !missing.includes(c));
+    if (ready.length === 0) return;
+
     setBusy(true);
-    setError(null);
-    try {
-      const res = await api<{ done: number; failed: number; results: Array<{ ok: boolean; error?: string }> }>(
-        `/api/admin/comments`,
-        {
-          method: "POST",
-          body: JSON.stringify({ action, ids, rule_id: ruleForSkipped || undefined }),
-        }
-      );
-      if (res.failed > 0) {
-        const reasons = [...new Set(res.results.filter((r) => !r.ok).map((r) => r.error))].join("; ");
-        setError(`${res.done} done, ${res.failed} not changed: ${reasons}`);
-      }
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Action failed");
-    } finally {
-      setBusy(false);
+    const groups = new Map<string, string[]>();
+    for (const c of ready) {
+      const rule = action === "approve" ? campaignOf(c) : "";
+      groups.set(rule, [...(groups.get(rule) ?? []), c.id]);
     }
+    let done = 0;
+    let waiting: string | null = null;
+    const problems = missing.length > 0 ? [`Choose a campaign for ${names(missing)} first, then press Send.`] : [];
+    try {
+      for (const [rule, group] of groups) {
+        const res = await api<{ done: number; waiting: string | null; results: Array<{ id: string; ok: boolean; error?: string }> }>(
+          `/api/admin/comments`,
+          { method: "POST", body: JSON.stringify({ action, ids: group, rule_id: rule || undefined }) }
+        );
+        done += res.done;
+        waiting = res.waiting ?? waiting;
+        for (const error of new Set(res.results.filter((r) => !r.ok).map((r) => r.error))) {
+          problems.push(`${names(wanted.filter((c) => res.results.some((r) => r.id === c.id && r.error === error)))}: ${error}.`);
+        }
+      }
+    } catch (e) {
+      problems.push(e instanceof Error ? e.message : "Action failed");
+    }
+    const what = action === "skip" ? `Skipped ${done} comment${done === 1 ? "" : "s"}.` : `${done} DM${done === 1 ? "" : "s"} queued. ${waiting ?? "Sending now."}`;
+    setResult({ done: done > 0 ? what : null, problem: problems.join(" ") || null });
+    await load();
+    setBusy(false);
   }
 
-  const selectable = items.filter((c) => ["NEW", "AWAITING_APPROVAL", "SKIPPED"].includes(c.status));
+  function pick(ids: string[], rule: string) {
+    setPicked((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, rule])) }));
+    setNeedsPick((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+  }
+
+  const options = rules.map((r) => (
+    <option key={r.id} value={r.id}>
+      {r.name || r.trigger_keyword}
+      {r.is_active ? "" : " (off)"}
+    </option>
+  ));
 
   return (
     <Card
@@ -105,7 +149,11 @@ export default function CommentsTab() {
         {FILTERS.map((f) => (
           <button
             key={f.key || "all"}
-            onClick={() => setFilter(f.key)}
+            onClick={() => {
+              setFilter(f.key);
+              setChosen(new Set());
+              setResult({ done: null, problem: null });
+            }}
             className={`rounded-full border px-3 py-1 text-xs ${
               filter === f.key ? "border-indigo-500 bg-indigo-600 text-white" : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"
             }`}
@@ -118,29 +166,38 @@ export default function CommentsTab() {
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Button kind="primary" disabled={busy || chosen.size === 0} onClick={() => void act("approve", [...chosen])}>
-          Send DM to {chosen.size || ""} selected
+          {chosen.size > 0 ? `Send DM to ${chosen.size} selected` : "Send DM to selected"}
         </Button>
         <Button disabled={busy || chosen.size === 0} onClick={() => void act("skip", [...chosen])}>
           Skip selected
         </Button>
-        {(filter === "SKIPPED" || filter === "") && (
-          <select className={`${inputCls} w-auto`} value={ruleForSkipped} onChange={(e) => setRuleForSkipped(e.target.value)}>
-            <option value="">Campaign to send: the matched one</option>
-            {rules.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name || r.trigger_keyword}
-              </option>
-            ))}
+        {chosen.size > 0 && (
+          <select
+            aria-label="Set campaign for selected"
+            className={`${inputCls} max-w-xs`}
+            value=""
+            onChange={(e) => pick([...chosen], e.target.value)}
+          >
+            <option value="" disabled>
+              Set campaign for selected…
+            </option>
+            {options}
           </select>
         )}
       </div>
-      <ErrorLine error={error} />
+      <div aria-live="polite" className="space-y-2">
+        {result.done && (
+          <p className="rounded-md border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">{result.done}</p>
+        )}
+        <ErrorLine error={result.problem} />
+        <ErrorLine error={error} />
+      </div>
 
       <div className="mt-2 divide-y divide-zinc-800">
         {items.map((c) => {
-          const canSelect = selectable.includes(c);
+          const canSelect = canAct(c);
           return (
-            <div key={c.id} className="flex items-start gap-3 py-2.5">
+            <div key={c.id} className="flex flex-wrap items-start gap-3 py-2.5 sm:flex-nowrap">
               <input
                 type="checkbox"
                 className="mt-1 h-4 w-4 accent-indigo-500"
@@ -166,10 +223,29 @@ export default function CommentsTab() {
                   {c.rule_name ? `Campaign: ${c.rule_name}` : "No campaign"}
                   {c.post_caption ? ` · Post: ${shortText(c.post_caption, 50)}` : ""}
                   {c.reason ? ` · ${c.reason}` : ""}
+                  {c.status === "FAILED" && (
+                    <>
+                      {" · "}
+                      <a href="#queue" className="text-indigo-300 underline">
+                        Try again in Queue
+                      </a>
+                    </>
+                  )}
                 </p>
               </div>
               {canSelect && (
-                <div className="flex flex-none gap-1.5">
+                <div className="flex w-full flex-none flex-wrap items-center justify-end gap-1.5 sm:w-auto">
+                  <select
+                    aria-label={`Campaign to send to @${c.username ?? "unknown"}`}
+                    className={`${inputCls} !w-44 ${needsPick.has(c.id) ? "!border-rose-500" : ""}`}
+                    value={campaignOf(c)}
+                    onChange={(e) => pick([c.id], e.target.value)}
+                  >
+                    <option value="" disabled>
+                      {rules.length === 0 ? "No campaigns yet" : "Choose campaign"}
+                    </option>
+                    {options}
+                  </select>
                   <Button kind="primary" disabled={busy} onClick={() => void act("approve", [c.id])}>
                     Send
                   </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 
 /** fetch wrapper for admin APIs: returns parsed JSON and throws the API's own error text. */
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
@@ -23,6 +23,18 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
     throw new Error(json?.error ?? `Request failed (${res.status})`);
   }
   return json as T;
+}
+
+/**
+ * For loading a list: call it when a request starts, and call what it returns when the answer is in.
+ * False means a newer request has started since, so this older answer must not replace it.
+ */
+export function useNewest(): () => () => boolean {
+  const last = useRef(0);
+  return useCallback(() => {
+    const mine = (last.current += 1);
+    return () => mine === last.current;
+  }, []);
 }
 
 const BADGE: Record<string, string> = {

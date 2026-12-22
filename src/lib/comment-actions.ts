@@ -1,6 +1,8 @@
+import { NextResponse } from "next/server";
 import { withTransaction } from "@/db/client";
 import type { AutomationRuleRow, CommentRow, TenantRow } from "@/db/types";
 import { enqueueFirstDm } from "@/lib/ingestion";
+import { queueStatus, queueWarning } from "@/lib/limits";
 import { getSettings } from "@/lib/tenant";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -12,6 +14,18 @@ export interface ActionResult {
   ok: boolean;
   status?: string;
   error?: string;
+}
+
+/** Refuses to queue DMs that would only fail: every send needs a working Instagram connection. */
+export function requireConnected(tenant: TenantRow): NextResponse | null {
+  if (tenant.token_status === "ACTIVE") return null;
+  return NextResponse.json({ ok: false, error: "Instagram is disconnected. Reconnect it in Settings, then send again." }, { status: 409 });
+}
+
+/** Why DMs queued now don't go out right away, or null when they do. */
+export async function whyWaiting(tenant: TenantRow): Promise<string | null> {
+  if ((await getSettings(tenant.id)).paused) return "Sending is paused in Settings, so it waits until you turn that off.";
+  return queueWarning(await queueStatus(tenant.id));
 }
 
 /**
