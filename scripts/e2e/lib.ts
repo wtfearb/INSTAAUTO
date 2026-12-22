@@ -109,9 +109,11 @@ export async function drain(times = 1) {
   for (let i = 0; i < times; i += 1) {
     last = (await cron("/api/worker/drain")).json;
     // Sending can finish after the response; wait until nothing is mid-send.
-    for (let w = 0; w < 50; w += 1) {
+    // Two quiet looks in a row: another sender may be just about to save that it took a job.
+    for (let w = 0, quiet = 0; w < 75; w += 1) {
       const busy = await db.query(`SELECT 1 FROM outbound_jobs WHERE status = 'PROCESSING' LIMIT 1`);
-      if (busy.rowCount === 0) break;
+      quiet = busy.rowCount === 0 ? quiet + 1 : 0;
+      if (quiet === 2) break;
       await sleep(200);
     }
   }

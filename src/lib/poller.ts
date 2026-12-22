@@ -97,24 +97,31 @@ export async function pollTenant(tenant: TenantRow): Promise<PollSummary> {
     try {
       const comments = await fetchMediaComments(mediaId, token);
       summary.mediaPolled += 1;
+      let failed = 0;
       for (const c of comments) {
         const ts = c.timestamp ? new Date(c.timestamp).getTime() : now;
         if (now - ts > SEVEN_DAYS_MS) continue; // too old to DM; don't fill the inbox with it
         summary.commentsInspected += 1;
-        const outcome = await ingestCommentEvent({
-          igAccountId: tenant.ig_account_id,
-          commentId: c.id,
-          mediaId,
-          text: c.text ?? "",
-          commenterIgsid: c.from?.id ?? null,
-          commenterUsername: c.from?.username ?? c.username ?? null,
-          commentedAt: c.timestamp ?? null,
-          eventType: "POLL_COMMENT",
-          rawPayload: { source: "poll", media_id: mediaId, comment: c },
-        });
-        if (outcome.status === "enqueued") summary.enqueued += outcome.jobsCreated;
-        if (outcome.status === "duplicate") summary.duplicates += 1;
+        try {
+          const outcome = await ingestCommentEvent({
+            igAccountId: tenant.ig_account_id,
+            commentId: c.id,
+            mediaId,
+            text: c.text ?? "",
+            commenterIgsid: c.from?.id ?? null,
+            commenterUsername: c.from?.username ?? c.username ?? null,
+            commentedAt: c.timestamp ?? null,
+            eventType: "POLL_COMMENT",
+            rawPayload: { source: "poll", media_id: mediaId, comment: c },
+          });
+          if (outcome.status === "enqueued") summary.enqueued += outcome.jobsCreated;
+          if (outcome.status === "duplicate") summary.duplicates += 1;
+        } catch (err) {
+          failed += 1;
+          summary.errors.push(`${mediaId}, comment ${c.id}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
+      if (failed > 0) continue; // not marked as read, so the next check tries again
       await query(
         `UPDATE tracked_media SET last_comments_count = $3, last_polled_at = NOW(), updated_at = NOW()
          WHERE tenant_id = $1 AND media_id = $2`,

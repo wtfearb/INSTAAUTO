@@ -2,13 +2,14 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { fail, readJson, requireTenant } from "@/lib/admin";
 import { actOnComment } from "@/lib/comment-actions";
 import { InputError, uuidOrNull } from "@/lib/validate";
-import { drainOutboundJobs } from "@/lib/worker";
+import { sendDueMessages, sendWindow } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Approve or skip one comment: { action: "approve" | "skip", rule_id?: campaign to send } */
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const deadline = sendWindow();
   try {
     const tenant = await requireTenant();
     if (tenant instanceof NextResponse) return tenant;
@@ -25,9 +26,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (action === "approve") {
       after(async () => {
         try {
-          await drainOutboundJobs();
+          await sendDueMessages(deadline);
         } catch (err) {
-          console.error("after() drainOutboundJobs error:", err);
+          console.error("after() sendDueMessages error:", err);
         }
       });
     }

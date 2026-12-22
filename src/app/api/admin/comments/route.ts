@@ -4,7 +4,7 @@ import type { CommentRow, CommentStatus } from "@/db/types";
 import { fail, readJson, requireTenant } from "@/lib/admin";
 import { actOnComment, type ActionResult } from "@/lib/comment-actions";
 import { InputError, int, uuidOrNull } from "@/lib/validate";
-import { drainOutboundJobs } from "@/lib/worker";
+import { sendDueMessages, sendWindow } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,6 +66,7 @@ export async function GET(req: NextRequest) {
 
 /** Bulk approve or skip: { action: "approve" | "skip", ids: [...], rule_id?: campaign to send } */
 export async function POST(req: NextRequest) {
+  const deadline = sendWindow();
   try {
     const tenant = await requireTenant();
     if (tenant instanceof NextResponse) return tenant;
@@ -84,9 +85,9 @@ export async function POST(req: NextRequest) {
     if (action === "approve" && results.some((r) => r.ok)) {
       after(async () => {
         try {
-          await drainOutboundJobs();
+          await sendDueMessages(deadline);
         } catch (err) {
-          console.error("after() drainOutboundJobs error:", err);
+          console.error("after() sendDueMessages error:", err);
         }
       });
     }

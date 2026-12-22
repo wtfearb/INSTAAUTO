@@ -22,6 +22,8 @@ const GENERIC_BACKOFF_SECONDS = [15, 30, 60];
 
 /** Every sending route may run for 60 seconds; no new send starts after this many. */
 const SEND_WINDOW_MS = 45_000;
+/** Call when a request starts: the time after which it must not start another send. */
+export const sendWindow = () => Date.now() + SEND_WINDOW_MS;
 /** Meta: this comment already has its one private reply. */
 const ALREADY_REPLIED = 10900;
 
@@ -141,7 +143,7 @@ async function markSent(job: OutboundJobRow): Promise<void> {
  * and messages after a pause go out now instead of at the next scheduled run. Messages held back
  * by a pace limit or by "pause sending" are left for that run.
  */
-export async function sendDueMessages(deadline = Date.now() + SEND_WINDOW_MS): Promise<void> {
+export async function sendDueMessages(deadline = sendWindow()): Promise<void> {
   for (;;) {
     await drainOutboundJobs(10, deadline);
     const next = (
@@ -160,7 +162,7 @@ export async function sendDueMessages(deadline = Date.now() + SEND_WINDOW_MS): P
 }
 
 /** One batch. Jobs not started by the deadline go back to the queue untouched. */
-export async function drainOutboundJobs(limit = 10, deadline = Date.now() + SEND_WINDOW_MS): Promise<DrainSummary> {
+export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Promise<DrainSummary> {
   const claimedJobs = await withTransaction(async (client) => {
     // Bug fix: the sweeper used to put EVERY stuck job back to PENDING, so a public reply that
     // had already gone out was posted again. A second private reply to the same comment is

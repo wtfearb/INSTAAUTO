@@ -120,7 +120,8 @@ async function main() {
   sent = await sentMessages();
   check("stuck public reply was not posted twice", sent.filter((s) => s.kind === "public_reply" && s.comment_id === "c_3").length === 1);
   const prvSwept = swept.find((r) => r.job_type === "PRIVATE_REPLY");
-  check("stuck private reply retried; Meta refuses the second, so no duplicate DM", prvSwept?.status === "FAILED", swept);
+  check("stuck private reply retried; Meta says it is already there, so it is marked sent", prvSwept?.status === "SENT", swept);
+  check("and the DM went out only once", sent.filter((s) => s.body?.recipient?.comment_id === "c_3").length === 1);
 
   console.log("Timeout on a DM marks it for review");
   await stub("/__fail", { mode: "hang", times: 1 });
@@ -148,8 +149,8 @@ async function main() {
   );
   const poll = await cron(`/api/cron/poll-comments`);
   check("poll saw all 130 comments across 3 pages", poll.json?.summary?.commentsInspected === 130, poll.json);
-  const matched = Number((await db.query(`SELECT COUNT(*) FROM comments WHERE media_id = 'media_9' AND status = 'QUEUED'`)).rows[0].count);
-  check("65 matching comments queued", matched === 65, matched);
+  const matched = Number((await db.query(`SELECT COUNT(*) FROM comments WHERE media_id = 'media_9' AND status IN ('QUEUED', 'SENT')`)).rows[0].count);
+  check("65 matching comments queued or already sent", matched === 65, matched);
   const poll2 = await cron(`/api/cron/poll-comments`);
   check("second poll skips the unchanged post", poll2.json?.summary?.mediaPolled === 0, poll2.json);
 

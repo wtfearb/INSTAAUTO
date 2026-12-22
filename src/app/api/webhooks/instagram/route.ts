@@ -6,7 +6,7 @@ import {
   ingestMessageEvent,
   type IngestionOutcome,
 } from "@/lib/ingestion";
-import { drainOutboundJobs } from "@/lib/worker";
+import { sendDueMessages, sendWindow } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -74,6 +74,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const deadline = sendWindow();
   const rawBody = await req.text();
   const appSecret = process.env.META_APP_SECRET;
 
@@ -102,6 +103,16 @@ export async function POST(req: NextRequest) {
   await ensureDefaultTenantSeeded();
 
   const outcomes: IngestionOutcome[] = [];
+  let failed = 0;
+  // One event that can't be saved must not lose the others in the same call.
+  const handle = async (save: () => Promise<IngestionOutcome>) => {
+    try {
+      outcomes.push(await save());
+    } catch (err) {
+      failed += 1;
+      console.error("webhook event failed:", err instanceof Error ? err.message : err);
+    }
+  };
 
   for (const entry of payload.entry ?? []) {
     const igAccountId = entry.id;
@@ -111,18 +122,20 @@ export async function POST(req: NextRequest) {
 
     for (const change of entry.changes ?? []) {
       if (change.field === "comments" && change.value?.id) {
-        const outcome = await ingestCommentEvent({
-          igAccountId,
-          commentId: change.value.id,
-          mediaId: change.value.media?.id ?? null,
-          text: change.value.text ?? "",
-          commenterIgsid: change.value.from?.id ?? null,
-          commenterUsername: change.value.from?.username ?? null,
-          commentedAt: new Date().toISOString(),
-          eventType: "COMMENT",
-          rawPayload: change as unknown as Record<string, unknown>,
-        });
-        outcomes.push(outcome);
+        const { id: commentId, media, text, from } = change.value;
+        await handle(() =>
+          ingestCommentEvent({
+            igAccountId,
+            commentId,
+            mediaId: media?.id ?? null,
+            text: text ?? "",
+            commenterIgsid: from?.id ?? null,
+            commenterUsername: from?.username ?? null,
+            commentedAt: new Date().toISOString(),
+            eventType: "COMMENT",
+            rawPayload: change as unknown as Record<string, unknown>,
+          })
+        );
       }
     }
 
@@ -139,17 +152,18 @@ export async function POST(req: NextRequest) {
 
       const text = msg.message?.text ?? msg.postback?.title ?? "";
 
-      const outcome = await ingestMessageEvent({
-        igAccountId,
-        messageId,
-        senderIgsid: senderId,
-        text,
-        isEcho: Boolean(msg.message?.is_echo),
-        isQuickReply: Boolean(msg.message?.quick_reply || msg.postback),
-        quickReplyPayload: msg.message?.quick_reply?.payload ?? msg.postback?.payload ?? null,
-        rawPayload: msg as unknown as Record<string, unknown>,
-      });
-      outcomes.push(outcome);
+      await handle(() =>
+        ingestMessageEvent({
+          igAccountId,
+          messageId,
+          senderIgsid: senderId,
+          text,
+          isEcho: Boolean(msg.message?.is_echo),
+          isQuickReply: Boolean(msg.message?.quick_reply || msg.postback),
+          quickReplyPayload: msg.message?.quick_reply?.payload ?? msg.postback?.payload ?? null,
+          rawPayload: msg as unknown as Record<string, unknown>,
+        })
+      );
     }
   }
 
@@ -157,12 +171,13 @@ export async function POST(req: NextRequest) {
   if (totalJobsCreated > 0) {
     after(async () => {
       try {
-        await drainOutboundJobs();
+        await sendDueMessages(deadline);
       } catch (err) {
-        console.error("after() drainOutboundJobs error:", err);
+        console.error("after() sendDueMessages error:", err);
       }
     });
   }
 
-  return NextResponse.json({ ok: true, outcomes }, { status: 200 });
+  // An error answer makes Meta send this call again; events already saved are skipped then.
+  return NextResponse.json({ ok: failed === 0, outcomes, failed }, { status: failed === 0 ? 200 : 500 });
 }

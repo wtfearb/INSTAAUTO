@@ -3,7 +3,7 @@ import { verifyCronAuth } from "@/lib/crypto";
 import { pollInbox } from "@/lib/inbox-poller";
 import { MetaApiError } from "@/lib/meta-api";
 import { getPrimaryTenant } from "@/lib/tenant";
-import { drainOutboundJobs } from "@/lib/worker";
+import { sendDueMessages, sendWindow } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +11,7 @@ export const maxDuration = 60;
 
 /** Every minute: answers button taps seen in the DM inbox (the backup for taps whose webhook doesn't arrive). */
 export async function GET(req: NextRequest) {
+  const deadline = sendWindow();
   if (!verifyCronAuth(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -23,9 +24,9 @@ export async function GET(req: NextRequest) {
     if (summary.enqueued > 0) {
       after(async () => {
         try {
-          await drainOutboundJobs();
+          await sendDueMessages(deadline);
         } catch (err) {
-          console.error("after() drainOutboundJobs error:", err);
+          console.error("after() sendDueMessages error:", err);
         }
       });
     }
