@@ -25,7 +25,7 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
   3. One at a time (they share the database): `npx tsx scripts/e2e/phase0.ts`, `phase1.ts`,
      `phase3.ts` (store off, `ALLOW_LOG_MAIL=1`), `phase5-flows.ts` (conversation DMs and the inbox tap check),
      `phase4.ts` (email; app started with `MAIL_MODE=resend` and Resend pointed at the stub, see the file header),
-     `phase6-admin-login.ts` (admin login page),
+     `phase6-admin-login.ts` (admin login page), `phase7-taps.ts` (plain campaign button taps, slow inbox, link clicks),
      `phase2.ts` (only with `STORE_ENABLED=1` and test payment values)
 - `npm run test:webhook` sends a signed sample webhook
 

@@ -153,6 +153,8 @@ async function main() {
   await stub("/__inbox", {
     data: [
       {
+        id: "chat_meera",
+        updated_time: iso(5000),
         participants: { data: [{ id: IG, username: "stub_shop" }, { id: "igsid_meera", username: "meera" }] },
         messages: { data: [
           { id: "inb_old", message: "Yes please", from: { id: "igsid_meera" }, created_time: iso(20 * 60 * 1000) },
@@ -161,6 +163,8 @@ async function main() {
         ] },
       },
       {
+        id: "chat_stranger",
+        updated_time: iso(3000),
         participants: { data: [{ id: IG }, { id: "igsid_stranger" }] },
         messages: { data: [{ id: "inb2", message: "price", from: { id: "igsid_stranger" }, created_time: iso(3000) }] },
       },

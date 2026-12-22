@@ -7,6 +7,9 @@
  *   GET  /__sent            -> everything the app "sent"
  *   POST /__reset           -> clear sent log and fixtures
  *   POST /__media           -> body {media:[...], comments:{[mediaId]:[...]}}
+ *   POST /__inbox           -> body {data:[chats], slowNested, failChats:[ids]}: the DM inbox. slowNested makes
+ *                              listing chats together with their messages hang, as it does on a busy account
+ *   POST /__reads           -> ids of the single chats the app opened since the last /__inbox
  *   POST /__fail            -> body {mode:"rate"|"500"|"hang"|"none", times:n}
  *   POST /emails            -> Resend stand-in (RESEND_API_BASE=http://127.0.0.1:4010)
  *   GET  /__mails           -> every email "sent" through it, with the idempotency key
@@ -19,6 +22,9 @@ const sent: Json[] = [];
 let media: Json[] = [];
 let comments: Record<string, Json[]> = {};
 let inbox: Json[] = [];
+let inboxSlowNested = false;
+let inboxFailChats: string[] = [];
+let inboxReads: string[] = [];
 let failMode = "none";
 let failTimes = 0;
 const mails: Json[] = [];
@@ -44,7 +50,7 @@ const server = http.createServer(async (req, res) => {
 
   if (path === "/__sent") return send(res, 200, { sent });
   if (path === "/__reset") {
-    sent.length = 0; media = []; comments = {}; inbox = []; failMode = "none"; failTimes = 0; repliedComments.clear();
+    sent.length = 0; media = []; comments = {}; inbox = []; inboxSlowNested = false; inboxFailChats = []; inboxReads = []; failMode = "none"; failTimes = 0; repliedComments.clear();
     mails.length = 0; mailFailTimes = 0;
     return send(res, 200, { ok: true });
   }
@@ -55,8 +61,12 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === "/__inbox") {
     inbox = (body.data as Json[]) ?? [];
+    inboxSlowNested = body.slowNested === true;
+    inboxFailChats = (body.failChats as string[]) ?? [];
+    inboxReads = [];
     return send(res, 200, { ok: true });
   }
+  if (path === "/__reads") return send(res, 200, { reads: inboxReads });
   if (path === "/__mails") return send(res, 200, { mails });
   if (path === "/__mailfail") {
     mailFailTimes = Number(body.times ?? 1);
@@ -123,7 +133,28 @@ const server = http.createServer(async (req, res) => {
   // GET /{ig}/conversations (DM inbox)
   m = path.match(/^\/([^/]+)\/conversations$/);
   if (m && req.method === "GET") {
-    return send(res, 200, { data: inbox });
+    const fields = url.searchParams.get("fields") ?? "id,updated_time";
+    const nested = fields.includes("messages");
+    if (nested && inboxSlowNested) await new Promise((r) => setTimeout(r, 15_000));
+    const limit = Number(url.searchParams.get("limit") ?? "25");
+    const data = inbox.slice(0, limit).map((c) => {
+      const out: Json = { id: c.id };
+      if (fields.includes("updated_time")) out.updated_time = c.updated_time;
+      if (fields.includes("participants")) out.participants = c.participants;
+      if (nested) out.messages = c.messages;
+      return out;
+    });
+    return send(res, 200, { data });
+  }
+  // GET /{conversation}?fields=messages... (one chat)
+  m = path.match(/^\/([^/]+)$/);
+  const chat = m && req.method === "GET" ? inbox.find((c) => c.id === m![1]) : undefined;
+  if (chat) {
+    inboxReads.push(String(chat.id));
+    if (inboxFailChats.includes(String(chat.id))) {
+      return send(res, 500, { error: { message: "An unexpected error has occurred", code: 2 } });
+    }
+    return send(res, 200, { id: chat.id, messages: chat.messages });
   }
   // GET /{ig}/media
   m = path.match(/^\/([^/]+)\/media$/);

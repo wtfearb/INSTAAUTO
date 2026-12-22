@@ -28,4 +28,7 @@ paths:
   Later steps go out only after a tap. Step buttons carry `F:<ruleId>:<stepId>`; every link button uses a tracked link.
 - The inbox tap check runs in taps-only mode: it answers taps in chats a campaign started, skips messages older than
   15 minutes, and never starts a chat from an ordinary DM. `webhook_events` stops a tap being answered twice.
+- Never list chats together with their messages: Meta took over 10 seconds on a live account (22 Dec 2026). List chats
+  first, then open only recent ones a campaign started, one at a time (Meta allows 2 inbox calls a second per account).
+- A tap read from the inbox has no payload, only the button's label. Plain campaigns match it to `quick_reply_label`.
 - Respect the 24-hour messaging window and Meta's private-reply limits. Tests never send real messages.

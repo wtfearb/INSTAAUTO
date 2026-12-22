@@ -7,6 +7,7 @@ import type {
   TenantRow,
 } from "@/db/types";
 import { createRuleLink, createTrackedLink, linkUrl, logFunnelEvent, renderMessage } from "@/lib/funnel";
+import { QUICK_REPLY_TITLE_MAX } from "@/lib/meta-api";
 import { buildStepMessages, describeMessage, parseStepPayload, stepForTapText, type OutgoingMessage } from "@/lib/flow";
 import { randomUUID } from "node:crypto";
 import { evaluateRules, pickPublicReplyVariant } from "@/lib/rule-engine";
@@ -414,6 +415,12 @@ function normalizeReply(text: string): string {
     .trim();
 }
 
+/** True when the words are a plain campaign's button: the inbox shows a tap as the label we sent. */
+function isButtonLabel(text: string, label: string | null): boolean {
+  const sent = (label ?? "").trim().slice(0, QUICK_REPLY_TITLE_MAX).trim().toLowerCase();
+  return sent !== "" && text.trim().toLowerCase() === sent;
+}
+
 export async function ingestMessageEvent(input: MessageIngestionInput): Promise<IngestionOutcome> {
   if (input.isEcho || input.senderIgsid === input.igAccountId) {
     return { status: "ignored_echo", jobsCreated: 0 };
@@ -477,6 +484,7 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
     const tap = parseStepPayload(input.quickReplyPayload);
     let flowRuleId = tap?.ruleId ?? null;
     let flowStepId = tap?.stepId ?? null;
+    let plainButtonRuleId: string | null = null;
     if (!tap && conv.last_rule_id && input.text) {
       const lastRule = (
         await client.query<AutomationRuleRow>(
@@ -490,6 +498,8 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
           flowRuleId = lastRule.id;
           flowStepId = next;
         }
+      } else if (lastRule && isButtonLabel(input.text, lastRule.quick_reply_label)) {
+        plainButtonRuleId = lastRule.id;
       }
     }
     if (flowRuleId && flowStepId) {
@@ -532,6 +542,8 @@ export async function ingestMessageEvent(input: MessageIngestionInput): Promise<
     const qp = input.quickReplyPayload ?? "";
     if (qp.startsWith("RULE:")) {
       followupRuleId = qp.slice("RULE:".length);
+    } else if (plainButtonRuleId) {
+      followupRuleId = plainButtonRuleId;
     } else if (YES_WORDS.has(normalizeReply(input.text)) && conv.last_rule_id) {
       followupRuleId = conv.last_rule_id;
     }

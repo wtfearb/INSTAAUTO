@@ -35,6 +35,20 @@ export async function logFunnelEvent(
   );
 }
 
+/** Apps that open a link by themselves to draw its preview. Named ones only, so no phone is mistaken for one. */
+const PREVIEW_AGENTS =
+  /facebookexternalhit|facebookcatalog|facebot|meta-external|^whatsapp\/|twitterbot|telegrambot|slackbot|discordbot|linkedinbot|googlebot|bingbot/i;
+
+/** True when a link was opened by an app or browser fetching it early, not by a person tapping it. */
+export function isLinkPreview(req: { method: string; headers: Headers }): boolean {
+  if (req.method === "HEAD") return true;
+  const h = req.headers;
+  if (/preview|prefetch/i.test(`${h.get("sec-purpose") ?? ""} ${h.get("purpose") ?? ""} ${h.get("x-purpose") ?? ""}`)) {
+    return true;
+  }
+  return PREVIEW_AGENTS.test(h.get("user-agent") ?? "");
+}
+
 export async function createTrackedLink(
   l: {
     tenantId: string;

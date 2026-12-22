@@ -90,6 +90,9 @@ export interface SendMessagePayload {
   message?: Record<string, unknown> | null;
 }
 
+/** Instagram's limit for a quick reply's label; longer labels are cut when sent. */
+export const QUICK_REPLY_TITLE_MAX = 20;
+
 function buildMessageObject(payload: SendMessagePayload) {
   if (payload.message && typeof payload.message === "object") {
     return payload.message;
@@ -101,7 +104,7 @@ function buildMessageObject(payload: SendMessagePayload) {
       quick_replies: [
         {
           content_type: "text",
-          title: label.slice(0, 20),
+          title: label.slice(0, QUICK_REPLY_TITLE_MAX),
           payload: (payload.quickReplyPayload ?? "QUICK_REPLY_ACTION").slice(0, 1000),
         },
       ],
@@ -242,35 +245,41 @@ export interface InboxMessage {
   from?: { id?: string; username?: string };
 }
 
+export interface InboxChat {
+  id: string;
+  /** The other person in the chat. */
+  igsid: string;
+  updatedAt: string | null;
+}
+
 /**
- * Recent DM conversations with their newest messages. Used to see button taps while Meta does
- * not deliver message webhooks to an unpublished app (Phase 0: a tap shows here as a message
- * whose text is the button's label).
+ * Recent DM chats, without their messages. Asking Meta for 25 chats together with their messages
+ * took over 10 seconds on some accounts, so messages are read one chat at a time (listChatMessages).
  */
-export async function listRecentInboxMessages(
-  igAccountId: string,
-  accessToken: string,
-  opts: { conversations?: number; messagesEach?: number } = {}
-): Promise<{ igsid: string; messages: InboxMessage[] }[]> {
-  const convLimit = Math.min(Math.max(opts.conversations ?? 25, 1), 50);
-  const msgLimit = Math.min(Math.max(opts.messagesEach ?? 5, 1), 20);
-  const fields = `participants,updated_time,messages.limit(${msgLimit}){id,message,created_time,from}`;
+export async function listInboxChats(igAccountId: string, accessToken: string, limit = 25): Promise<InboxChat[]> {
   const url =
     `${graphBase()}/${encodeURIComponent(igAccountId)}/conversations` +
-    `?platform=instagram&limit=${convLimit}&fields=${encodeURIComponent(fields)}`;
+    `?platform=instagram&limit=${Math.min(Math.max(limit, 1), 50)}&fields=id,updated_time,participants`;
   const data = await graphRequest<{
-    data?: {
-      participants?: { data?: { id?: string; username?: string }[] };
-      messages?: { data?: InboxMessage[] };
-    }[];
+    data?: { id?: string; updated_time?: string; participants?: { data?: { id?: string }[] } }[];
   }>(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  const out: { igsid: string; messages: InboxMessage[] }[] = [];
+  const out: InboxChat[] = [];
   for (const c of data.data ?? []) {
     const other = (c.participants?.data ?? []).find((x) => x.id && x.id !== igAccountId);
-    if (!other?.id) continue;
-    out.push({ igsid: other.id, messages: c.messages?.data ?? [] });
+    if (!c.id || !other?.id) continue;
+    out.push({ id: c.id, igsid: other.id, updatedAt: c.updated_time ?? null });
   }
   return out;
+}
+
+/** The newest messages of one chat. Meta only gives details for the 20 most recent. */
+export async function listChatMessages(chatId: string, accessToken: string, limit = 5): Promise<InboxMessage[]> {
+  const fields = `messages.limit(${Math.min(Math.max(limit, 1), 20)}){id,message,created_time,from}`;
+  const data = await graphRequest<{ messages?: { data?: InboxMessage[] } }>(
+    `${graphBase()}/${encodeURIComponent(chatId)}?fields=${encodeURIComponent(fields)}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  return data.messages?.data ?? [];
 }
 
 export async function refreshInstagramToken(
