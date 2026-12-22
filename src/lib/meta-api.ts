@@ -42,6 +42,7 @@ async function graphRequest<T>(
   options: RequestInit = {}
 ): Promise<T> {
   let res: Response;
+  let text: string;
   try {
     res = await fetch(url, {
       ...options,
@@ -54,12 +55,13 @@ async function graphRequest<T>(
       // which left jobs stuck in PROCESSING.
       signal: AbortSignal.timeout(metaFetchTimeoutMs()),
     });
+    // Inside the try: if the answer stops halfway, Meta may already have accepted the message.
+    text = await res.text();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new MetaNetworkError(`Meta request failed before a response: ${msg}`);
+    throw new MetaNetworkError(`Meta request failed before a full response: ${msg}`);
   }
 
-  const text = await res.text();
   let parsed: unknown = null;
   try {
     parsed = text ? JSON.parse(text) : null;
