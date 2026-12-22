@@ -90,12 +90,15 @@ export function Button({
   kind = "default",
   disabled,
   type = "button",
+  label,
 }: {
   children: ReactNode;
   onClick?: () => void;
   kind?: "default" | "primary" | "danger";
   disabled?: boolean;
   type?: "button" | "submit";
+  /** What the button does, for a button that shows only a picture. */
+  label?: string;
 }) {
   const cls = {
     default: "border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-100",
@@ -105,6 +108,8 @@ export function Button({
   return (
     <button
       type={type}
+      aria-label={label}
+      title={label}
       onClick={onClick}
       disabled={disabled}
       className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${cls}`}

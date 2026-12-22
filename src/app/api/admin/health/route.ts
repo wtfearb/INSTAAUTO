@@ -48,11 +48,12 @@ export async function GET() {
       warnings.push("Couldn't check whether Instagram notifications are on. Refresh the page to try again.");
     }
 
-    const [selected, lastPoll, jobs, review] = await Promise.all([
+    const [selected, active, lastPoll, jobs, review] = await Promise.all([
       query<{ n: number }>(
         `SELECT COUNT(*)::int AS n FROM tracked_media WHERE tenant_id = $1 AND is_selected`,
         [tenant.id]
       ),
+      query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM automation_rules WHERE tenant_id = $1 AND is_active`, [tenant.id]),
       query<{ at: string | null }>(
         `SELECT MAX(last_polled_at) AS at FROM tracked_media WHERE tenant_id = $1`,
         [tenant.id]
@@ -68,7 +69,7 @@ export async function GET() {
     ]);
     const jobCounts = Object.fromEntries(jobs.rows.map((r) => [r.status, r.n]));
 
-    if (selected.rows[0]!.n === 0) warnings.push("No posts are selected, so only campaigns for all posts run.");
+    if (active.rows[0]!.n === 0) warnings.push("No campaign is on, so comments get no DM. Turn one on in Campaigns.");
     const lastPolledAt = lastPoll.rows[0]?.at ?? null;
     if (selected.rows[0]!.n > 0 && (!lastPolledAt || Date.now() - new Date(lastPolledAt).getTime() > 30 * 60 * 1000)) {
       warnings.push("Posts haven't been checked for over 30 minutes. Check the polling schedule.");

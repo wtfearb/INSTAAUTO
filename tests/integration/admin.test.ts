@@ -280,6 +280,15 @@ describe("queue", () => {
 });
 
 describe("the warnings at the top of the admin", () => {
+  it("doesn't say posts must be selected: campaigns run without that", async () => {
+    await campaign({ media_id: "post1" });
+    const words = (await call(health)).json.warnings.join(" ");
+    assert.doesNotMatch(words, /selected|No campaign/);
+  });
+  it("says when no campaign is on", async () => {
+    await campaign({ is_active: false });
+    assert.match((await call(health)).json.warnings.join(" "), /No campaign is on/);
+  });
   const warnings = async () => (await call(health)).json.warnings.join(" | ") as string;
   const fields = (...f: string[]) => { meta.answer = (c) => (c.path.includes("subscribed_apps") ? { body: { data: [{ subscribed_fields: f }] } } : undefined); };
   it("notifications off, on, or unknown", async () => {
@@ -317,6 +326,15 @@ describe("the warnings at the top of the admin", () => {
 });
 
 describe("settings", () => {
+  it("can be saved on a new account, before a store name is set (the page sends every field)", async () => {
+    const s = (await call(settings)).json.settings;
+    const r = await call(saveSettings, { ...s, paused: true, pace_per_hour: 60 });
+    assert.deepEqual([r.status, r.json.settings?.paused, r.json.settings?.store_name], [200, true, ""]);
+  });
+  it("needs a store name while the store is on", async () => {
+    process.env.STORE_ENABLED = "1";
+    try { refused(await call(saveSettings, { store_name: "" }), /store name/i); } finally { delete process.env.STORE_ENABLED; }
+  });
   it("saves what is allowed, ignores the rest", async () => {
     const r = await call(saveSettings, { paused: true, pace_per_hour: 50, store_name: "Shop", tenant_id: NOBODY });
     assert.deepEqual([r.json.settings.paused, r.json.settings.pace_per_hour, r.json.settings.tenant_id], [true, 50, tenant.id]);
@@ -325,7 +343,7 @@ describe("settings", () => {
   it("wrong values are refused", async () => {
     for (const [body, words] of [
       [{ paused: "yes" }, /true or false/], [{ paused: null }, /empty/], [{ pace_per_min: 13 }, /1 to 12/], [{ pace_per_hour: 0 }, /1 to 750/], [{ pace_per_hour: "" }, /empty/],
-      [{ store_name: "" }, /required/], [{ accent_color: "red" }, /#1a2b3c/], [{ support_email: "x" }, /email/], [{ whatsapp_number: "123" }, /country code/],
+      [{ accent_color: "red" }, /#1a2b3c/], [{ support_email: "x" }, /email/], [{ whatsapp_number: "123" }, /country code/],
       [{ whatsapp_number: "98765 43210" }, /country code/], [{ logo_url: "ftp://x" }, /https/], [{}, /nothing to change/i], ["null", /nothing to change/i],
     ] as Array<[unknown, RegExp]>) refused(await call(saveSettings, body), words);
   });

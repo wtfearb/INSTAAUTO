@@ -30,7 +30,10 @@ function loadScript(src: string): Promise<void> {
     s.src = src;
     s.async = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error("The payment window couldn't load. Check your connection and try again."));
+    s.onerror = () => {
+      s.remove(); // so the next try loads it again
+      reject(new Error("The payment window couldn't load. Check your connection and try again."));
+    };
     document.body.appendChild(s);
   });
 }

@@ -200,6 +200,7 @@ export default function CommentsTab() {
             <div key={c.id} className="flex flex-wrap items-start gap-3 py-2.5 sm:flex-nowrap">
               <input
                 type="checkbox"
+                aria-label={`Select @${c.username ?? "unknown"}`}
                 className="mt-1 h-4 w-4 accent-indigo-500"
                 disabled={!canSelect}
                 checked={chosen.has(c.id)}

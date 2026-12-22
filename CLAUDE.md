@@ -29,6 +29,8 @@ Meta Graph API v26.0 (Instagram API with Unified Login), Tailwind 4.
      `phase4.ts` (email; app started with `MAIL_MODE=resend` and Resend pointed at the stub, see the file header),
      `phase6-admin-login.ts` (admin login page), `phase7-taps.ts` (plain campaign button taps, slow inbox, link clicks),
      `phase8-reliability.ts` (one bad event in a webhook call, messages that go out by themselves),
+     `phase9-clicks.ts` (every admin and client button clicked in a hidden Chrome; add a part name to run one page, and
+     `STORE_ENABLED=1` for the app and the script to click the shop),
      `phase2.ts` (only with `STORE_ENABLED=1` and test payment values)
 - `npm run test:webhook` sends a signed sample webhook
 

@@ -76,7 +76,7 @@ export default function SignInForm() {
       <button disabled={busy} className="w-full rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60">
         {busy ? "Checking…" : "Sign in"}
       </button>
-      <button type="button" onClick={() => setStage("email")} className="w-full text-sm text-zinc-600 underline">
+      <button type="button" onClick={() => { setStage("email"); setCode(""); setError(null); }} className="w-full text-sm text-zinc-600 underline">
         Use another email or send a new code
       </button>
     </form>

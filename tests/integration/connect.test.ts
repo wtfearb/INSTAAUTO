@@ -179,7 +179,7 @@ describe("Meta's webhook", () => {
 
 describe("signing in", () => {
   const ASHA = { businessName: "Hampers", contactName: "Asha", email: "asha@example.com", phone: null, instagramHandle: "h", sells: "gifts", busiestPostComments: null, destination: null };
-  const lastCode = async () => /code is (\d{6})/.exec((await rows(`SELECT body FROM email_outbox WHERE subject LIKE '%code%' ORDER BY id DESC LIMIT 1`))[0].body)![1]!;
+  const lastCode = async () => /code is (\d{6})/.exec((await rows(`SELECT body FROM email_outbox WHERE subject LIKE '%code%' ORDER BY created_at DESC LIMIT 1`))[0].body)![1]!;
   const cookie = (r: { res: Response }) => /ia_client=([^;]*)/.exec(r.res.headers.get("set-cookie") ?? "")?.[1];
 
   it("client: code by email, spaces allowed, then signed out", async () => {

@@ -58,13 +58,16 @@ export default function ClientsTab() {
     void load();
   }, [load]);
 
-  async function patchClient(id: string, body: Record<string, unknown>) {
+  /** True when it was saved. */
+  async function patchClient(id: string, body: Record<string, unknown>): Promise<boolean> {
     setError(null);
     try {
       await api(`/api/admin/clients/${id}`, { method: "PATCH", body: JSON.stringify(body) });
       await load();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
+      return false;
     }
   }
 
@@ -143,16 +146,32 @@ function ClientSettings({
 }: {
   client: Client;
   tenants: Tenant[];
-  onSave: (b: Record<string, unknown>) => void;
+  onSave: (b: Record<string, unknown>) => Promise<boolean>;
 }) {
   const [status, setStatus] = useState(client.status);
   const [price, setPrice] = useState(client.monthly_price_paise != null ? String(client.monthly_price_paise / 100) : "");
   const [note, setNote] = useState(client.price_note ?? "");
   const [bill, setBill] = useState(client.next_bill_on ?? "");
   const [tenant, setTenant] = useState(client.tenant_id ?? "");
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    setSaved(false);
+    const ok = await onSave({
+      status,
+      tenant_id: tenant || null,
+      monthly_price_paise: price === "" ? null : Math.round(Number(price) * 100),
+      next_bill_on: bill || null,
+      price_note: note || null,
+    });
+    setSaved(ok);
+    setSaving(false);
+  }
 
   return (
-    <div className="grid gap-3 rounded-lg border border-zinc-800 p-3 md:grid-cols-2">
+    <div onChange={() => setSaved(false)} className="grid gap-3 rounded-lg border border-zinc-800 p-3 md:grid-cols-2">
       <Field label="Client status">
         <select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value)}>
           {CLIENT_STATUSES.map((s) => (
@@ -183,21 +202,11 @@ function ClientSettings({
           <input className={inputCls} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
       </div>
-      <div>
-        <Button
-          kind="primary"
-          onClick={() =>
-            onSave({
-              status,
-              tenant_id: tenant || null,
-              monthly_price_paise: price === "" ? null : Math.round(Number(price) * 100),
-              next_bill_on: bill || null,
-              price_note: note || null,
-            })
-          }
-        >
+      <div className="flex items-center gap-3">
+        <Button kind="primary" disabled={saving} onClick={() => void save()}>
           Save client
         </Button>
+        {saved && <span className="text-xs text-emerald-400">Saved</span>}
       </div>
     </div>
   );
@@ -212,7 +221,7 @@ function StepEditor({ title, step, onSave }: { title: string; step: Step; onSave
   return (
     <div className="grid items-end gap-2 rounded-lg border border-zinc-800 p-3 md:grid-cols-[1.2fr_1fr_1.6fr_0.9fr_auto]">
       <p className="text-sm text-zinc-200">{title}</p>
-      <select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as StepStatus)}>
+      <select aria-label={`Status of step ${step.step}`} className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as StepStatus)}>
         {STEP_STATUSES.map((s) => (
           <option key={s} value={s}>
             {STATUS_LABEL[s]}
@@ -220,7 +229,7 @@ function StepEditor({ title, step, onSave }: { title: string; step: Step; onSave
         ))}
       </select>
       <input className={inputCls} maxLength={300} placeholder="Note the client sees" value={note} onChange={(e) => setNote(e.target.value)} />
-      <input type="date" className={inputCls} value={due} onChange={(e) => setDue(e.target.value)} />
+      <input type="date" aria-label={`Step ${step.step} done by`} className={inputCls} value={due} onChange={(e) => setDue(e.target.value)} />
       <Button disabled={!changed} onClick={() => onSave({ status, note: note || null, due_on: due || null })}>
         Save
       </Button>

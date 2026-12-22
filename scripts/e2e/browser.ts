@@ -22,7 +22,8 @@ const FINDERS = `
   window.__seen = (el) => el.getClientRects().length > 0;
   window.__words = (el) => (el.innerText || el.getAttribute("aria-label") || el.title || "").replace(/\\s+/g, " ").trim();
   window.__area = (within) => {
-    if (!within) return document.body;
+    const named = [...document.querySelectorAll('[role="group"]')].filter((e) => __seen(e) && e.getAttribute("aria-label") === within);
+    if (named.length) return named;
     const all = [...document.querySelectorAll("section, form, .py-2\\\\.5, .py-3, .rounded-lg, .rounded-md, li, tr")]
       .filter((e) => __seen(e) && e.innerText.includes(within));
     return all.sort((a, b) => a.innerText.length - b.innerText.length);
@@ -149,8 +150,35 @@ export class Browser {
     await this.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...ev });
   }
 
+  /** Two clicks faster than any answer can come back. */
+  async clickTwice(name: string, within?: string): Promise<void> {
+    await this.click(name, within);
+    const find = `__button(${JSON.stringify(name)}, ${JSON.stringify(within ?? null)})`;
+    if (await this.js<boolean>(`Boolean(${find})`)) await this.mouse(find);
+  }
+
+  /** Makes the page's next answer from this address come late, or fail. Lasts until the page is opened again. */
+  async nextAnswer(path: string, what: { late?: number; fail?: string }): Promise<void> {
+    await this.js(`(() => {
+      const real = window.fetch; let used = false;
+      window.fetch = async (...a) => {
+        if (used || !String(a[0]).includes(${JSON.stringify(path)})) return real(...a);
+        used = true;
+        if (${JSON.stringify(what.fail ?? null)}) return new Response(JSON.stringify({ ok: false, error: ${JSON.stringify(what.fail ?? "")} }), { status: 500 });
+        const res = await real(...a);
+        await new Promise((r) => setTimeout(r, ${what.late ?? 0}));
+        return res;
+      };
+    })()`);
+  }
+
+  /** Looks only in the closest area around those words, so a neighbour's button doesn't count. */
   canClick = (name: string, within?: string) =>
-    this.js<boolean>(`(() => { const b = __button(${JSON.stringify(name)}, ${JSON.stringify(within ?? null)}); return Boolean(b && !b.disabled); })()`);
+    this.js<boolean>(`(() => {
+      const area = ${within ? `__area(${JSON.stringify(within)})[0]` : "document.body"};
+      const b = area && [...area.querySelectorAll("button, a")].find((x) => __seen(x) && __words(x).startsWith(${JSON.stringify(name)}));
+      return Boolean(b && !b.disabled);
+    })()`);
 
   /** Types into a field, or picks an option by its words, or ticks a box. */
   async fill(name: string, value: string | boolean, within?: string): Promise<void> {
@@ -160,6 +188,8 @@ export class Browser {
       if ((await this.js<boolean>(`${find}.checked`)) !== value) await this.mouse(find);
       return;
     }
+    // A list that is still loading has no options to pick yet.
+    await this.until(`${find}.tagName !== "SELECT" || [...${find}.options].some((o) => o.text.trim().startsWith(${JSON.stringify(value)}))`);
     await this.js(`(() => {
       const e = ${find}, v = ${JSON.stringify(value)};
       const to = e.tagName === "SELECT" ? ([...e.options].find((o) => o.text.trim() === v) ?? [...e.options].find((o) => o.text.trim().startsWith(v)))?.value : v;

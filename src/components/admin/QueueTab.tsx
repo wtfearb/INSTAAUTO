@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { OutboundJobRow } from "@/db/types";
-import { api, Badge, Button, Card, ErrorLine, shortText, timeAgo } from "./ui";
+import { api, Badge, Button, Card, ErrorLine, shortText, timeAgo, useNewest } from "./ui";
 
 const TYPE_LABEL: Record<string, string> = {
   PRIVATE_REPLY: "First DM",
@@ -17,38 +17,38 @@ export default function QueueTab() {
   const [filter, setFilter] = useState("");
   const [jobs, setJobs] = useState<OutboundJobRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const newest = useNewest();
 
   const load = useCallback(async () => {
+    const isNewest = newest();
     setError(null);
     try {
       const r = await api<{ jobs: OutboundJobRow[] }>(`/api/admin/jobs?limit=100${filter ? `&status=${filter}` : ""}`);
-      setJobs(r.jobs);
+      if (isNewest()) setJobs(r.jobs);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load queue");
+      if (isNewest()) setError(e instanceof Error ? e.message : "Failed to load queue");
     }
-  }, [filter]);
+  }, [filter, newest]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  async function retry(id: string) {
+  /** One at a time: a second click would only be refused, because the first already changed the message. */
+  async function run(path: string, body?: object) {
+    setBusy(true);
     try {
-      await api(`/api/jobs/${id}/retry`, { method: "POST" });
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Retry failed");
-    }
-  }
-
-  async function settle(id: string, action: "mark_sent" | "cancel") {
-    try {
-      await api(`/api/admin/jobs/${id}`, { method: "POST", body: JSON.stringify({ action }) });
+      await api(path, { method: "POST", body: body && JSON.stringify(body) });
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Update failed");
+    } finally {
+      setBusy(false);
     }
   }
+  const retry = (id: string) => run(`/api/jobs/${id}/retry`);
+  const settle = (id: string, action: "mark_sent" | "cancel") => run(`/api/admin/jobs/${id}`, { action });
 
   return (
     <Card
@@ -96,10 +96,10 @@ export default function QueueTab() {
               </div>
               {canSettle && (
                 <div className="flex flex-none gap-1.5">
-                  {j.status === "NEEDS_REVIEW" && <Button onClick={() => void settle(j.id, "mark_sent")}>It went out</Button>}
-                  <Button onClick={() => void retry(j.id)}>Retry</Button>
+                  {j.status === "NEEDS_REVIEW" && <Button disabled={busy} onClick={() => void settle(j.id, "mark_sent")}>It went out</Button>}
+                  <Button disabled={busy} onClick={() => void retry(j.id)}>Retry</Button>
                   {j.status !== "DEAD_LETTER" && (
-                    <Button kind="danger" onClick={() => void settle(j.id, "cancel")}>
+                    <Button kind="danger" disabled={busy} onClick={() => void settle(j.id, "cancel")}>
                       Cancel
                     </Button>
                   )}

@@ -40,6 +40,8 @@ interface FormState {
   flow: Flow | null;
   /** True while choosing a starting template for a new conversation. */
   picking: boolean;
+  /** The conversation, kept while looking at "Plain message", so going back doesn't lose it. */
+  kept: Flow | null;
 }
 
 const EMPTY: FormState = {
@@ -63,6 +65,7 @@ const EMPTY: FormState = {
   is_active: true,
   flow: null,
   picking: false,
+  kept: null,
 };
 
 /** The plain message shown as a one- or two-step chat, so the preview works for both styles. */
@@ -123,6 +126,7 @@ function fromRule(r: AutomationRuleRow): FormState {
     is_active: r.is_active,
     flow: r.flow ?? null,
     picking: false,
+    kept: null,
   };
 }
 
@@ -157,6 +161,10 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
 
   async function save() {
     if (!form) return;
+    if (form.picking) {
+      setError("Pick a template for the conversation first, or choose Plain message.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const body = {
@@ -196,6 +204,7 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
 
   async function remove(id: string) {
     if (!window.confirm("Delete this campaign? Comments already sent stay in the history.")) return;
+    setError(null);
     try {
       await api(`/api/rules/${id}`, { method: "DELETE" });
       await load();
@@ -205,12 +214,19 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
   }
 
   async function toggleActive(r: AutomationRuleRow) {
+    setError(null);
     try {
       await api(`/api/rules/${r.id}`, { method: "PATCH", body: JSON.stringify({ is_active: !r.is_active }) });
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Update failed");
     }
+  }
+
+  /** Opens or closes the form; what was wrong before has nothing to do with what comes next. */
+  function show(next: FormState | null) {
+    setError(null);
+    setForm(next);
   }
 
   const postLabel = (id: string | null) => {
@@ -236,6 +252,10 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                     {shortText(p.caption, 60) || p.media_id}
                   </option>
                 ))}
+                {/* An older post, or one deleted on Instagram: still this campaign's post. */}
+                {form.media_id && !posts.some((p) => p.media_id === form.media_id) && (
+                  <option value={form.media_id}>Post {form.media_id}</option>
+                )}
               </select>
             </Field>
             <Field label="When a comment">
@@ -257,14 +277,14 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                 <span className="text-xs font-medium text-zinc-300">DM style</span>
                 <button
                   type="button"
-                  onClick={() => setForm((f) => (f ? { ...f, flow: null, picking: false } : f))}
+                  onClick={() => setForm((f) => (f ? { ...f, flow: null, picking: false, kept: f.flow ?? f.kept } : f))}
                   className={`rounded-full border px-3 py-1 text-xs ${!form.flow && !form.picking ? "border-indigo-500 bg-indigo-600/30 text-white" : "border-zinc-700 text-zinc-300"}`}
                 >
                   Plain message
                 </button>
                 <button
                   type="button"
-                  onClick={() => setForm((f) => (f ? { ...f, picking: !f.flow } : f))}
+                  onClick={() => setForm((f) => (f ? { ...f, flow: f.flow ?? f.kept, picking: !f.flow && !f.kept } : f))}
                   className={`rounded-full border px-3 py-1 text-xs ${form.flow || form.picking ? "border-indigo-500 bg-indigo-600/30 text-white" : "border-zinc-700 text-zinc-300"}`}
                 >
                   Conversation (buttons, cards, steps)
@@ -276,7 +296,10 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                     <button
                       key={t.kind}
                       type="button"
-                      onClick={() => setForm((f) => (f ? { ...f, flow: makeTemplate(t.kind), picking: false } : f))}
+                      onClick={() => {
+                        setError(null);
+                        setForm((f) => (f ? { ...f, flow: makeTemplate(t.kind), picking: false } : f));
+                      }}
                       className="rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-left hover:border-indigo-500"
                     >
                       <div className="text-sm font-medium text-white">{t.title}</div>
@@ -364,14 +387,14 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
             <Button kind="primary" disabled={saving} onClick={() => void save()}>
               {saving ? "Saving…" : "Save campaign"}
             </Button>
-            <Button onClick={() => setForm(null)}>Cancel</Button>
+            <Button onClick={() => show(null)}>Cancel</Button>
           </div>
         </Card>
       ) : (
         <Card
           title="Campaigns"
           actions={
-            <Button kind="primary" onClick={() => setForm({ ...EMPTY })}>
+            <Button kind="primary" onClick={() => show({ ...EMPTY })}>
               <Plus className="h-3.5 w-3.5" /> New campaign
             </Button>
           }
@@ -395,10 +418,10 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                 </div>
                 <div className="flex flex-none gap-1.5">
                   <Button onClick={() => void toggleActive(r)}>{r.is_active ? "Turn off" : "Turn on"}</Button>
-                  <Button onClick={() => setForm(fromRule(r))}>
+                  <Button label="Edit" onClick={() => show(fromRule(r))}>
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
-                  <Button kind="danger" onClick={() => void remove(r.id)}>
+                  <Button label="Delete" kind="danger" onClick={() => void remove(r.id)}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>

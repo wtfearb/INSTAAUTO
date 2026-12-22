@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { api, Card, ErrorLine, timeAgo } from "./ui";
+import { api, Card, ErrorLine, timeAgo, useNewest } from "./ui";
 
 interface Health {
   account: { username: string };
@@ -41,20 +41,24 @@ export default function OverviewTab({ storeOn }: { storeOn: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
+  const newest = useNewest();
+
   const load = useCallback(async () => {
+    const isNewest = newest();
     try {
       const [h, f] = await Promise.all([
         api<Health>(`/api/admin/health`),
         api<Funnel>(`/api/admin/funnel?days=${days}`),
       ]);
+      if (!isNewest()) return;
       setHealth(h);
       setFunnel(f);
       setError(null);
       setUpdatedAt(new Date().toISOString());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load");
+      if (isNewest()) setError(e instanceof Error ? e.message : "Failed to load");
     }
-  }, [days]);
+  }, [days, newest]);
 
   useEffect(() => {
     void load();
@@ -110,6 +114,7 @@ export default function OverviewTab({ storeOn }: { storeOn: boolean }) {
         title="Funnel"
         actions={
           <select
+            aria-label="Period"
             className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}

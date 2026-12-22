@@ -210,7 +210,7 @@ export function FlowEditor({
       {flow.steps.map((step, si) => {
         const isFirst = step.id === flow.start;
         return (
-          <div key={step.id} className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+          <div key={step.id} role="group" aria-label={`Step ${si + 1}`} className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
             <div className="mb-2 flex items-center gap-2">
               <span className="rounded bg-indigo-900/60 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">{si + 1}</span>
               <input
@@ -467,6 +467,7 @@ function BlockEditor(props: {
 function StepPicker({ value, flow, onPick, label }: { value: string; flow: Flow; onPick: (id: string, add?: NewStep) => void; label: string }) {
   return (
     <select
+      aria-label="Step it sends"
       className={`${inputCls} text-xs`}
       value={value}
       onChange={(e) => {
@@ -512,6 +513,7 @@ function ButtonsEditor({
             </div>
             <div className="space-y-1">
               <select
+                aria-label="What the button does"
                 className={`${inputCls} text-xs`}
                 value={action}
                 onChange={(e) => {

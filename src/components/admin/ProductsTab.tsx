@@ -108,6 +108,7 @@ export default function ProductsTab() {
 
   async function remove(p: Product) {
     if (!confirm(`Remove "${p.title}"? Products with orders are hidden instead, so your order history stays.`)) return;
+    setError(null);
     try {
       await api(`/api/admin/products/${p.id}`, { method: "DELETE" });
       await load();
@@ -163,7 +164,7 @@ export default function ProductsTab() {
             <Toggle checked={form.is_active} onChange={(v) => set("is_active", v)} label="On sale" />
             <div className="flex gap-2">
               <Button kind="primary" disabled={busy} onClick={() => void save()}>Save</Button>
-              <Button onClick={() => setEditing(null)}>Cancel</Button>
+              <Button onClick={() => { setError(null); setEditing(null); }}>Cancel</Button>
             </div>
           </div>
         </Card>

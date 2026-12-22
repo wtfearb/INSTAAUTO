@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { query } from "@/db/client";
 import type { TenantSettingsRow } from "@/db/types";
 import { fail, readJson, requireTenant } from "@/lib/admin";
+import { storeEnabled } from "@/lib/config";
 import { getSettings } from "@/lib/tenant";
 import { sendDueSoon, sendWindow } from "@/lib/worker";
 import { bool, httpsUrl, InputError, int, str, whatsappDigits } from "@/lib/validate";
@@ -28,7 +29,8 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   pace_per_min: (v) => int(v, "Messages per minute", 1, 12),
   pace_per_hour: (v) => int(v, "Messages per hour", 1, 750),
   public_reply_enabled: (v) => bool(v, "Public replies"),
-  store_name: (v) => str(v, "Store name", { max: 80, required: true }),
+  // The page sends every field. A new account has no store name yet, and without the store it needs none.
+  store_name: (v) => str(v, "Store name", { max: 80, required: storeEnabled() }) ?? "",
   store_tagline: (v) => str(v, "Tagline", { max: 160 }) ?? "",
   logo_url: (v) => httpsUrl(v, "Logo link"),
   accent_color: (v) => {

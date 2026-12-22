@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { api, Badge, Button, Card, ErrorLine, timeAgo } from "./ui";
+import { api, Badge, Button, Card, ErrorLine, timeAgo, useNewest } from "./ui";
 
 type Order = {
   id: string;
@@ -35,15 +35,18 @@ export default function OrdersTab() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  const newest = useNewest();
+
   const load = useCallback(async () => {
+    const isNewest = newest();
     setError(null);
     try {
       const r = await api<{ orders: Order[] }>(`/api/admin/orders?limit=100${filter ? `&status=${filter}` : ""}`);
-      setOrders(r.orders);
+      if (isNewest()) setOrders(r.orders);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load orders");
+      if (isNewest()) setError(e instanceof Error ? e.message : "Failed to load orders");
     }
-  }, [filter]);
+  }, [filter, newest]);
 
   useEffect(() => {
     void load();

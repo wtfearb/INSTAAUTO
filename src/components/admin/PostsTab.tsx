@@ -43,6 +43,7 @@ export default function PostsTab() {
   }, [load]);
 
   async function toggle(p: Post) {
+    setError(null);
     try {
       await api(`/api/admin/media/${p.media_id}`, {
         method: "PATCH",
