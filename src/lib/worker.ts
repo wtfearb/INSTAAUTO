@@ -2,6 +2,7 @@ import { query, withTransaction } from "@/db/client";
 import type { OutboundJobRow, TenantRow, TenantSettingsRow } from "@/db/types";
 import { decryptToken } from "@/lib/crypto";
 import { logFunnelEvent } from "@/lib/funnel";
+import { alertOwner, chatRefused, endHold, reserveSlot, tooFast, WAITING_PATTERN } from "@/lib/limits";
 import {
   MetaApiError,
   MetaNetworkError,
@@ -15,8 +16,10 @@ import { getSettings } from "@/lib/tenant";
 export const HARD_RATE_LIMIT_PER_MIN = 12;
 export const HARD_RATE_LIMIT_PER_HOUR = 750;
 
-/** Rate-limit retries: 4, 8, 16, 32, 64 seconds (bug fix: was 60s+ from the first retry). */
-const RATE_LIMIT_BACKOFF_SECONDS = [4, 8, 16, 32, 64];
+/** "Too fast" (4, 17, 32, 613, 80002, 429) and "restricted for now" (368). Quick retries make it worse. */
+const TOO_FAST = new Set([4, 17, 32, 368, 429, 613, 80002]);
+/** The chat is archived or deleted; Meta also answers this when it blocks an account's comment DMs. */
+const CHAT_REFUSED = 2534001;
 /** Other transient errors: 15, 30, 60 seconds. */
 const GENERIC_BACKOFF_SECONDS = [15, 30, 60];
 
@@ -70,45 +73,6 @@ async function reschedule(job: OutboundJobRow, seconds: number, error: string, k
   );
 }
 
-interface PaceLimits {
-  perMin: number;
-  perHour: number;
-}
-
-/**
- * Takes one place inside the pace limits, or says how long to wait. Several senders can run at
- * once (webhook, both checks, the queue worker), so the places are counted in the database under
- * a lock: sent_at is stamped here, before the send, and cleared again if the message didn't go.
- */
-async function reserveSlot(job: OutboundJobRow, limits: PaceLimits): Promise<{ wait: number; reason: string } | null> {
-  return withTransaction(async (client) => {
-    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`pace:${job.tenant_id}`]);
-    const ruleId = job.job_type === "PRIVATE_REPLY" ? (job.payload.rule_id ?? null) : null;
-    const used = (
-      await client.query<{ minute: number; dms: number; rule: number }>(
-        `SELECT COUNT(*) FILTER (WHERE sent_at >= NOW() - INTERVAL '60 seconds')::int AS minute,
-                COUNT(*) FILTER (WHERE job_type IN ('PRIVATE_REPLY', 'DM_REPLY'))::int AS dms,
-                COUNT(*) FILTER (WHERE job_type = 'PRIVATE_REPLY' AND payload->>'rule_id' = $2)::int AS rule
-         FROM outbound_jobs
-         WHERE tenant_id = $1 AND status IN ('SENT', 'PROCESSING') AND sent_at >= NOW() - INTERVAL '60 minutes'`,
-        [job.tenant_id, ruleId]
-      )
-    ).rows[0]!;
-    if (used.minute >= limits.perMin) return { wait: 20, reason: `Pace limit ${limits.perMin}/min reached; waiting` };
-    if (job.job_type !== "PUBLIC_COMMENT_REPLY" && used.dms >= limits.perHour) {
-      return { wait: 120, reason: `Hourly limit ${limits.perHour}/hour reached; waiting` };
-    }
-    if (ruleId) {
-      const cap = (
-        await client.query<{ max_per_hour: number | null }>(`SELECT max_per_hour FROM automation_rules WHERE id = $1`, [ruleId])
-      ).rows[0]?.max_per_hour;
-      if (cap && used.rule >= cap) return { wait: 120, reason: `Campaign limit ${cap}/hour reached; waiting` };
-    }
-    await client.query(`UPDATE outbound_jobs SET sent_at = NOW() WHERE id = $1`, [job.id]);
-    return null;
-  });
-}
-
 async function markSent(job: OutboundJobRow): Promise<void> {
   await withTransaction(async (client) => {
     await client.query(
@@ -151,7 +115,8 @@ export async function sendDueMessages(deadline = sendWindow()): Promise<void> {
         `SELECT (EXTRACT(EPOCH FROM MIN(scheduled_for) - NOW()) * 1000)::float8 AS ms FROM outbound_jobs
          WHERE status = 'PENDING'
            AND (scheduled_for <= NOW() OR last_error IS NULL
-                OR last_error !~ '^((Pace|Hourly|Campaign) limit|Sending is paused)')`
+                OR last_error !~ $1)`,
+        [WAITING_PATTERN]
       )
     ).rows[0]?.ms;
     if (next === null || next === undefined) return;
@@ -181,10 +146,12 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
          AND updated_at < NOW() - INTERVAL '5 minutes'`
     );
 
-    const res = await client.query<OutboundJobRow>(
-      `SELECT * FROM outbound_jobs
+    // Replies after a tap first (someone is waiting in the chat), then the oldest comment; its
+    // public reply comes after its DM.
+    const res = await client.query<{ id: string }>(
+      `SELECT id FROM outbound_jobs
        WHERE status = 'PENDING' AND scheduled_for <= NOW()
-       ORDER BY scheduled_for ASC, created_at ASC
+       ORDER BY (job_type <> 'DM_REPLY'), created_at, (job_type = 'PUBLIC_COMMENT_REPLY'), scheduled_for, (payload->>'seq')::int
        LIMIT $1
        FOR UPDATE SKIP LOCKED`,
       [limit]
@@ -199,11 +166,8 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
        RETURNING *`,
       [res.rows.map((r) => r.id)]
     );
-    return updated.rows.sort(
-      (a, b) =>
-        new Date(a.scheduled_for).getTime() - new Date(b.scheduled_for).getTime() ||
-        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-    );
+    const byId = new Map(updated.rows.map((r) => [r.id, r]));
+    return res.rows.map((r) => byId.get(r.id)!);
   });
 
   const summary: DrainSummary = {
@@ -217,6 +181,7 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
 
   const tenantCache = new Map<string, TenantRow>();
   const settingsCache = new Map<string, TenantSettingsRow>();
+  const tellOwner = new Set<TenantRow>();
 
   for (const [i, job] of claimedJobs.entries()) {
     if (Date.now() >= deadline) {
@@ -313,12 +278,13 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
       continue;
     }
 
-    const full = await reserveSlot(job, {
+    const slot = await reserveSlot(job, {
       perMin: Math.min(settings.pace_per_min, tenant.rate_limit_per_min, HARD_RATE_LIMIT_PER_MIN),
       perHour: Math.min(settings.pace_per_hour, HARD_RATE_LIMIT_PER_HOUR),
     });
-    if (full) {
-      await reschedule(job, full.wait, full.reason, false);
+    if (!slot.ok) {
+      if (slot.tellOwner) tellOwner.add(tenant);
+      await reschedule(job, slot.wait, slot.reason, false);
       summary.deferred += 1;
       continue;
     }
@@ -339,6 +305,7 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
       }
 
       await markSent(job);
+      if (slot.probe) await endHold(tenant.id);
       summary.sent += 1;
     } catch (err) {
       if (err instanceof MetaApiError) {
@@ -375,19 +342,20 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
           continue;
         }
 
-        const rateLimited =
-          err.code === 4 || err.code === 17 || err.code === 32 || err.code === 613 ||
-          err.code === 429 || err.httpStatus === 429;
-        if (rateLimited) {
-          const delay = RATE_LIMIT_BACKOFF_SECONDS[job.attempts - 1];
-          if (delay !== undefined) {
-            await reschedule(job, delay, errDesc, true);
-            summary.retried += 1;
-          } else {
-            await finishJob(job, "DEAD_LETTER", errDesc);
-            summary.failed += 1;
-          }
+        if (TOO_FAST.has(err.code ?? 0) || err.httpStatus === 429) {
+          await tooFast(job, slot.probe, errDesc);
+          tellOwner.add(tenant);
+          summary.retried += 1;
           continue;
+        }
+
+        if (err.subcode === CHAT_REFUSED && job.job_type === "PRIVATE_REPLY") {
+          const what = await chatRefused(job, slot.probe, errDesc);
+          if (what === "held") tellOwner.add(tenant);
+          if (what !== "gave up") {
+            summary.retried += 1;
+            continue;
+          }
         }
 
         if (err.httpStatus >= 500) {
@@ -428,5 +396,9 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
     }
   }
 
+  // Out of time: the next run hits the same limit and tells the owner then.
+  for (const tenant of tellOwner) {
+    if (Date.now() < deadline) await alertOwner(tenant).catch((err) => console.error("limit alert failed:", err));
+  }
   return summary;
 }

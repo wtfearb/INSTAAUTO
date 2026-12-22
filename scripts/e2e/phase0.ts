@@ -5,7 +5,7 @@
  */
 import {
   admin, APP, check, commentEvent, cron, db, drain, IG, messageEvent, report, resetDb,
-  sentMessages, sleep, stub, webhook,
+  sentMessages, stub, webhook,
 } from "./lib";
 
 async function main() {
@@ -94,7 +94,7 @@ async function main() {
   sent = await sentMessages();
   check("typed 'Haan ji' also gets the follow-up", Boolean(sent.find((s) => s.kind === "message" && s.body?.recipient?.id === "u_2")));
 
-  console.log("Bug 4: rate-limit retry delay");
+  console.log("Too fast: hold, then send later");
   await stub("/__fail", { mode: "rate", times: 1 });
   await webhook(commentEvent("c_3", "link", { id: "u_3", username: "meera" }));
   await drain();
@@ -102,11 +102,14 @@ async function main() {
     `SELECT status, EXTRACT(EPOCH FROM (scheduled_for - updated_at))::int AS wait
      FROM outbound_jobs WHERE recipient_ref = 'c_3' AND job_type = 'PRIVATE_REPLY'`
   )).rows[0];
-  check("rate-limited job waits about 4 seconds, not 60", rl?.status === "PENDING" && rl.wait >= 3 && rl.wait <= 5, rl);
-  await sleep(4500);
+  check("a 'too fast' answer keeps the DM waiting", rl?.status === "PENDING", rl);
+  const held = (await db.query(`SELECT EXTRACT(EPOCH FROM hold_until - NOW())::int AS left FROM tenant_settings WHERE hold_count = 1`)).rows[0];
+  check("and stops the account for about 15 minutes", held?.left > 800 && held.left <= 900, held);
+  await db.query(`UPDATE tenant_settings SET hold_until = NOW() - INTERVAL '1 second'`);
+  await db.query(`UPDATE outbound_jobs SET scheduled_for = NOW() WHERE status = 'PENDING'`);
   await drain();
   const rl2 = (await db.query(`SELECT status FROM outbound_jobs WHERE recipient_ref = 'c_3' AND job_type = 'PRIVATE_REPLY'`)).rows[0];
-  check("and goes out on the next drain", rl2?.status === "SENT", rl2);
+  check("it goes out when the hold is over", rl2?.status === "SENT", rl2);
 
   console.log("Stuck-job sweeper");
   await db.query(

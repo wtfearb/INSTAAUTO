@@ -40,6 +40,8 @@ export interface AutomationRuleRow {
   flow: import("@/lib/flow").Flow | null;
   auto_send: boolean;
   once_per_user: boolean;
+  /** Also answer ready-made phrases like "i want it" (0007). */
+  match_phrases: boolean;
   max_per_hour: number | null;
   starts_at: string | null;
   ends_at: string | null;
@@ -125,6 +127,11 @@ export interface TenantSettingsRow {
   pace_per_min: number;
   pace_per_hour: number;
   public_reply_enabled: boolean;
+  /** Set when Instagram pushed back (0007). hold_count 0 means no hold. */
+  hold_until: string | null;
+  hold_count: number;
+  hold_kind: "ALL" | "COMMENT_DMS";
+  limit_alert_at: string | null;
   store_name: string;
   store_tagline: string;
   logo_url: string | null;

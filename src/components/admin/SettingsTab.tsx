@@ -84,7 +84,7 @@ export default function SettingsTab({ account }: { account: { username: string; 
               <Field label="DMs per minute" hint="1 to 12. Slower looks more natural.">
                 <input type="number" min={1} max={12} className={inputCls} value={s.pace_per_min} onChange={(e) => set("pace_per_min", Number(e.target.value))} />
               </Field>
-              <Field label="DMs per hour" hint="Instagram allows about 750 an hour per account; staying lower leaves room.">
+              <Field label="DMs to comments per hour" hint="90 is a careful start. The rest wait and go out as places free up, oldest first. Higher is faster, but Instagram may block DMs for a while; its own limit is 750. Replies after a button tap don't count.">
                 <input type="number" min={1} max={750} className={inputCls} value={s.pace_per_hour} onChange={(e) => set("pace_per_hour", Number(e.target.value))} />
               </Field>
             </div>

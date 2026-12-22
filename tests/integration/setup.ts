@@ -121,6 +121,20 @@ export async function send(limit = 10) {
   return drainOutboundJobs(limit);
 }
 
+/** Changes the shop's settings. */
+export const setting = async (sql: string) => {
+  await db.query(`INSERT INTO tenant_settings (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`, [tenant.id]);
+  await db.query(`UPDATE tenant_settings SET ${sql}`);
+};
+/** Moves every stored time back, which is the same as that many minutes passing. */
+export const pass = async (minutes: number) => {
+  const back = `- interval '${minutes} minutes'`;
+  await db.query(`UPDATE outbound_jobs SET scheduled_for = scheduled_for ${back}, created_at = created_at ${back}, sent_at = sent_at ${back}, updated_at = updated_at ${back}`);
+  await db.query(`UPDATE tenant_settings SET hold_until = hold_until ${back}, limit_alert_at = limit_alert_at ${back}`);
+};
+/** Runs the sender until nothing more is ready now. */
+export const sendAll = async () => { while ((await send()).claimed > 0); };
+
 export const rows = async (sql: string, vals: unknown[] = []) => (await db.query(sql, vals)).rows;
 export const jobs = () => rows(`SELECT * FROM outbound_jobs ORDER BY created_at, scheduled_for`);
 export const commentRow = async (id: string) => (await rows(`SELECT * FROM comments WHERE comment_id = $1`, [id]))[0];

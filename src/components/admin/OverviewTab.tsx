@@ -90,7 +90,15 @@ export default function OverviewTab({ storeOn }: { storeOn: boolean }) {
             <ul className="space-y-1.5">
               {health.warnings.map((w) => (
                 <li key={w} className="flex items-start gap-2 text-sm text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" /> {w}
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
+                  <span>
+                    {w}{" "}
+                    {w.includes("in Settings") && (
+                      <a href="#settings" className="underline hover:text-white">
+                        Open Settings
+                      </a>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>

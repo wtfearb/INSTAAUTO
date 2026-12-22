@@ -3,6 +3,7 @@ import { query } from "@/db/client";
 import { fail, requireTenant } from "@/lib/admin";
 import { env, mailMode, paymentGateway, publicBaseUrl, storeEnabled, usesInstagramLogin } from "@/lib/config";
 import { decryptToken } from "@/lib/crypto";
+import { queueStatus, queueWarning } from "@/lib/limits";
 import { getSubscribedFields } from "@/lib/meta-api";
 import { getSettings } from "@/lib/tenant";
 
@@ -75,6 +76,8 @@ export async function GET() {
       warnings.push(`${review.rows[0]!.n} messages need a look in the queue (they may or may not have gone out).`);
     }
     if (settings.paused) warnings.push("Sending is paused.");
+    const held = queueWarning(await queueStatus(tenant.id));
+    if (held && !settings.paused) warnings.unshift(held);
     try {
       const mode = mailMode();
       if (mode === "ses") warnings.push("MAIL_MODE=ses is not connected yet, so no email goes out. Use resend.");
@@ -84,7 +87,7 @@ export async function GET() {
     } catch (err) {
       warnings.push(err instanceof Error ? err.message : "Email is not configured");
     }
-    if (!env("OWNER_EMAIL")) warnings.push("OWNER_EMAIL is not set, so you get no email when someone asks to get started.");
+    if (!env("OWNER_EMAIL")) warnings.push("OWNER_EMAIL is not set, so you get no email when someone asks to get started or when DMs are waiting.");
 
     // Payments only matter when the store is on; with it off there is nothing to warn about.
     let gateway: string | null = null;

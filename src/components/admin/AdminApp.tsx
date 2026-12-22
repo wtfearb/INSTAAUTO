@@ -33,14 +33,19 @@ export default function AdminApp({ notice, storeOn }: { notice: string | null; s
   const [connected, setConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const fromHash = window.location.hash.replace("#", "") as TabKey;
-    if (tabs.some((t) => t.key === fromHash)) setTab(fromHash);
+    const openFromHash = () => {
+      const fromHash = window.location.hash.replace("#", "") as TabKey;
+      if (tabs.some((t) => t.key === fromHash)) setTab(fromHash);
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
     api<{ account: { username: string }; token: { status: string } }>(`/api/admin/health`)
       .then((h) => {
         setAccount({ username: h.account.username, tokenStatus: h.token.status });
         setConnected(true);
       })
       .catch(() => setConnected(false));
+    return () => window.removeEventListener("hashchange", openFromHash);
   }, []);
 
   function go(k: TabKey) {
