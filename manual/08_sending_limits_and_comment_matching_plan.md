@@ -1,6 +1,6 @@
 # 08. Plan: sending limits and comment matching
 
-Status: waiting for the owner's OK (22 Dec 2026). Nothing here is built yet.
+Status: approved by the owner on 22 Dec 2026, without AI. Being built on the branch `rigorous-tests`.
 
 ## Why
 
@@ -65,23 +65,20 @@ before anyone could reply by hand, so they are not checked.
 
 ## 7. What people mean
 
-In this order, stopping at the first yes:
+Free and built in, with no AI. In this order, stopping at the first yes:
 
 1. **Keyword as a whole word**, ignoring capitals, emoji and punctuation. "Links" counts for "link"; "blinking" does not.
-2. **Clear typing slips**: two letters swapped ("lnik") or a letter repeated ("linkk"). Other near misses are left to
-   step 3, because real words are often one letter apart ("pink" and "link", "prize" and "price").
-3. **AI** (Claude Haiku 5.5) for what is left: "i want it", "need this", "kaha milega". It answers yes only when the
-   person is asking for what the campaign offers. If it is unsure, no DM goes out.
+2. **Clear typing slips**: two letters swapped ("lnik") or a letter repeated ("linkk"). Other near misses do not count,
+   because real words are often one letter apart ("pink" and "link", "prize" and "price").
+3. **Ready-made phrases** in English and Hinglish that mean "send it to me": "i want it", "need this", "send me",
+   "kaha milega", "chahiye". Saying no ("don't want it", "nahi chahiye") does not count.
 
-Rules for the AI step:
+Rules for the phrase list:
 
 - One on/off switch per campaign. On for new campaigns, off for campaigns that exist today until the owner turns it on.
-- Comments only, not ordinary DMs. Only the comment text and the campaign's own details are sent, never the username.
-- The comment is treated as text to judge, never as instructions.
-- It runs after the webhook has been answered and outside any database transaction.
-- If the AI can't be reached, the comment is tried again for an hour and then shown as "No campaign matched". Keywords
-  keep working without it, and without an API key the step is simply off.
-- Needs `ANTHROPIC_API_KEY` in Vercel for each site. The owner makes the key and adds it.
+- A campaign whose own keyword is in the comment always goes before one that only matches by phrase.
+- Comments only, not ordinary DMs. Words special to one client go in the campaign's keywords, separated by commas.
+- A comment nothing matched shows in admin as "No campaign matched", so missed words can be added.
 
 **A new comment after a deleted one.** Today, if the first comment is deleted before its DM goes out, that DM fails and
 the person's second comment was already skipped, so they get nothing. When a comment DM is refused for good, the DM is
@@ -91,15 +88,17 @@ queued for that person's newest skipped comment on the same campaign. Still one 
 
 | Way | For | Against |
 |---|---|---|
-| Longer word lists only | Free, nothing new to set up | Misses anything not on the list |
+| **Keyword, slips, phrase list (picked)** | Free, no key, the same for every client | Misses unusual sentences |
+| The same, plus AI for what is left | Catches unusual sentences | A paid key on every client's site, and comment text goes to an AI service |
 | AI for every comment | Simplest rule | Costs on every comment, and nothing works when the AI is down |
-| **Keyword, then slips, then AI (picked)** | Free for most comments, keeps working without AI | More to test |
+
+AI can be added later for clients who want it, after step 3 of the list above.
 
 ## Database change: `0007`
 
 - `tenant_settings`: default 90 an hour; rows still at the old default of 600 move to 90; new columns for the hold
   (until when, why, how many in a row) and the time of the last alert.
-- `automation_rules`: the AI switch. `comments`: whether the AI still has to look at it.
+- `automation_rules`: the phrase list switch.
 - No new tables. It runs on `public` and `client_01` before the code goes live, after the owner's yes.
 
 ## Order of work
@@ -112,13 +111,13 @@ Each step starts with a failing test and is its own commit on `rigorous-tests`:
 4. Small fixes 4 and 5
 5. Already answered by hand, and the deleted comment fix
 6. Whole words and typing slips
-7. AI step and its switch
+7. Phrase list and its switch
 8. Update `.claude/rules/meta-and-queue.md`, `CLAUDE.md` and the client guide, then run every check and the build
 
 ## Done when
 
 - 200 comments at 90 an hour are all sent within 3 hours in a test, oldest first, also with a 30-minute block in the middle.
 - A block or "too fast" answer leaves no DM marked failed.
-- All old tests still pass. A small set of real-looking comments (English and Hinglish, yes and no) gives the right
-  answer from the AI, once the owner has made a key.
+- All old tests still pass. A set of real-looking comments (English and Hinglish, yes and no)
+  gives the right answer.
 - Owner's yes before the database change, and another before the push to `main`.
