@@ -102,7 +102,8 @@ $$);
 Open `https://DOMAIN/admin` and sign in on the login page with the `ADMIN_PASSWORD` value.
 
 1. **Settings**: press **Connect Instagram** and log in as the client's account. Fill store name, tagline, logo link,
-   colour, support email and WhatsApp number. Keep pace at the default (10 a minute) or lower.
+   colour, support email and WhatsApp number. Keep pace at the default (10 a minute, 90 comment DMs an hour) or lower; the
+   rest wait in the queue and you get an email.
 2. Copy the connected account id into `IG_ACCOUNT_ID` in Vercel so the deployment only ever serves that account.
 3. **Turn on message notifications in Meta (required).** Without them the first DM goes out, but every message after a
    button tap can fail with "sent outside of allowed window" (code 10, subcode 2534022).
@@ -113,6 +114,11 @@ Open `https://DOMAIN/admin` and sign in on the login page with the `ADMIN_PASSWO
    2. In the field list, subscribe to **messages** and **messaging_postbacks** (button taps). `comments` is optional: Meta's
       docs say it needs Advanced Access, so the app also polls the chosen posts on a schedule (section 6).
    3. Under **Generate access tokens**, switch on **Webhook Subscription** for the client's Instagram account.
+   4. **Only if the client used ManyChat or a similar DM tool before:** that tool can stay in charge of their chats, and
+      then the first DM arrives but replies after a tap fail (code 100, subcode 2534037). First disconnect the account
+      inside the old tool. Then open Meta Business Suite → **Settings → Integrations → Conversation routing**, find this
+      Meta app, press **Manage**, switch on **Access all conversations** and **Take control of conversations**, and save.
+      Test with a fresh comment, because an old chat can stay with the old tool.
 4. **Products**: add the product, its price and how buyers get it (access link, WhatsApp or "I'll contact them").
 5. **Posts**: refresh and switch on the posts to watch.
 6. **Campaigns**: create one per post with the trigger word, the first DM (`{name}` and `{link}`) and the product.

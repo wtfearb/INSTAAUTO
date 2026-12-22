@@ -6,6 +6,9 @@ import { errorResponse, requireId } from "@/lib/validate";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** The last try got no clear answer. If Meta then says "already replied", that try had arrived. */
+const UNCLEAR = "code=(1|2) |Meta API HTTP 5|Meta request failed";
+
 /** Bug fix: retry is refused for jobs that already went out (it used to repost public replies). */
 export async function POST(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   let id: string;
@@ -17,10 +20,11 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
   }
   const res = await query<OutboundJobRow>(
     `UPDATE outbound_jobs
-     SET status = 'PENDING', scheduled_for = NOW(), attempts = 0, last_error = NULL, updated_at = NOW()
+     SET status = 'PENDING', scheduled_for = NOW(), last_error = NULL,
+         attempts = CASE WHEN last_error ~ $2 THEN 1 ELSE 0 END, updated_at = NOW()
      WHERE id = $1 AND status IN ('FAILED', 'DEAD_LETTER', 'NEEDS_REVIEW')
      RETURNING *`,
-    [id]
+    [id, UNCLEAR]
   );
   if (res.rows.length === 0) {
     const exists = await query<{ status: string }>(`SELECT status FROM outbound_jobs WHERE id = $1`, [id]);

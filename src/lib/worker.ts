@@ -20,6 +20,11 @@ export const HARD_RATE_LIMIT_PER_HOUR = 750;
 const TOO_FAST = new Set([4, 17, 32, 368, 429, 613, 80002]);
 /** The chat is archived or deleted; Meta also answers this when it blocks an account's comment DMs. */
 const CHAT_REFUSED = 2534001;
+/** Another app, such as ManyChat, is in charge of the chat. */
+const NOT_OUR_CHAT = 2534037;
+/** "Unknown error" and "service unavailable": the message may have gone out all the same. */
+const UNCLEAR = new Set([1, 2]);
+const checkFirst = (error: string) => `Check Instagram first, it may have arrived. ${error}`;
 /** Other transient errors: 15, 30, 60 seconds. */
 const GENERIC_BACKOFF_SECONDS = [15, 30, 60];
 
@@ -358,7 +363,17 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
           }
         }
 
-        if (err.httpStatus >= 500) {
+        if (err.subcode === NOT_OUR_CHAT) {
+          await finishJob(
+            job,
+            "FAILED",
+            "Another app (like ManyChat) controls this chat. Fix it in Meta Business Suite: Settings, Integrations, Conversation routing. (100/2534037)"
+          );
+          summary.failed += 1;
+          continue;
+        }
+
+        if (err.httpStatus >= 500 || UNCLEAR.has(err.code ?? 0)) {
           const delay = GENERIC_BACKOFF_SECONDS[job.attempts - 1];
           if (delay !== undefined && job.job_type === "PRIVATE_REPLY") {
             await reschedule(job, delay, errDesc, true);
@@ -366,7 +381,7 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
             continue;
           }
           if (job.job_type !== "PRIVATE_REPLY") {
-            await finishJob(job, "NEEDS_REVIEW", `${errDesc} (may have been delivered)`);
+            await finishJob(job, "NEEDS_REVIEW", checkFirst(errDesc));
             summary.needsReview += 1;
             continue;
           }
@@ -381,7 +396,7 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
       // A timeout may have reached Meta. Private replies are safe to retry (Meta allows only one);
       // a DM or public reply could be duplicated, so a human decides.
       if (err instanceof MetaNetworkError && job.job_type !== "PRIVATE_REPLY") {
-        await finishJob(job, "NEEDS_REVIEW", `${msg} (may have been delivered)`);
+        await finishJob(job, "NEEDS_REVIEW", checkFirst(msg));
         summary.needsReview += 1;
         continue;
       }

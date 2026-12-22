@@ -1,12 +1,14 @@
 /** What goes out: order, pace, retries, and what the owner is told. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { NextRequest } from "next/server";
+import { POST as retryJob } from "@/app/api/jobs/[id]/retry/route";
 import * as worker from "@/lib/worker";
-import { campaign, comment, commentRow, db, dm, jobs, meta, rows, send, tenant, useTestApp } from "./setup";
+import { campaign, comment, commentRow, db, dm, jobs, meta, pass, rows, send, sendAll, setting, useTestApp } from "./setup";
 
 useTestApp();
 const run = (deadline: number) => worker.sendDueMessages(deadline);
-const setting = (sql: string) => db.query(`INSERT INTO tenant_settings (tenant_id) VALUES ('${tenant.id}') ON CONFLICT DO NOTHING`).then(() => db.query(`UPDATE tenant_settings SET ${sql}`));
+const retry = (id: string) => retryJob(new NextRequest("http://x/api", { method: "POST" }), { params: Promise.resolve({ id }) });
 const makeDue = () => db.query(`UPDATE outbound_jobs SET scheduled_for = NOW() WHERE status = 'PENDING'`);
 const job = async (type: string) => (await jobs()).find((j) => j.job_type === type);
 
@@ -26,15 +28,15 @@ describe("sending a comment's DM", () => {
     assert.equal(meta.publicReplies().length, 0);
     assert.equal((await job("PUBLIC_COMMENT_REPLY")).status, "FAILED");
   });
-  it("the public reply waits while the DM is being retried", async () => {
+  it("the public reply waits while the DM is held back", async () => {
     await campaign({ public_reply_variants: ["Sent you a DM!"] });
     await comment("c1", "p1");
     let n = 0;
     meta.answer = (c) => (c.path.endsWith("/messages") && (n += 1) === 1 ? { status: 400, body: { error: { message: "slow down", code: 4 } } } : undefined);
     await send();
     assert.equal(meta.publicReplies().length, 0);
-    await makeDue();
-    await send();
+    await pass(16);
+    await sendAll();
     assert.equal(meta.publicReplies().length, 1);
   });
 });
@@ -64,6 +66,47 @@ describe("when Meta's answer is unclear", () => {
     meta.answer = () => ({ status: 400, body: { error: { message: "Activity already replied to", code: 10900 } } });
     await send();
     assert.equal((await job("PRIVATE_REPLY")).status, "FAILED");
+  });
+  for (const [code, status] of [[1, 400], [2, 400], [2, 500]] as const) {
+    it(`code ${code} with HTTP ${status}: a reply after a tap waits for you, a first DM is tried again`, async () => {
+      await campaign();
+      await comment("c1", "p1");
+      await dm("m1", "p2", "link");
+      meta.answer = () => ({ status, body: { error: { message: "An unknown error occurred", code } } });
+      await send();
+      assert.equal((await job("DM_REPLY")).status, "NEEDS_REVIEW");
+      assert.match((await job("DM_REPLY")).last_error, /^Check Instagram first/);
+      assert.equal((await job("PRIVATE_REPLY")).status, "PENDING");
+    });
+  }
+  it("retrying by hand a first DM that had arrived shows it as sent", async () => {
+    await campaign();
+    await comment("c1", "p1");
+    meta.answer = () => ({ status: 500, body: { error: { message: "An unknown error occurred", code: 1 } } });
+    for (let i = 0; i < 4; i += 1) { await send(); await makeDue(); }
+    const failed = await job("PRIVATE_REPLY");
+    assert.equal(failed.status, "FAILED");
+    await retry(failed.id);
+    meta.answer = () => ({ status: 400, body: { error: { message: "Activity already replied to", code: 10900 } } });
+    await send();
+    assert.equal((await job("PRIVATE_REPLY")).status, "SENT");
+  });
+  it("retrying by hand a first DM that was clearly refused doesn't pretend it was sent", async () => {
+    await campaign();
+    await comment("c1", "p1");
+    meta.answer = () => ({ status: 400, body: { error: { message: "Activity already replied to", code: 10900 } } });
+    await send();
+    await retry((await job("PRIVATE_REPLY")).id);
+    await send();
+    assert.equal((await job("PRIVATE_REPLY")).status, "FAILED");
+  });
+  it("says what to do when another app controls the chat", async () => {
+    await campaign();
+    await dm("m1", "p1", "link");
+    meta.answer = () => ({ status: 400, body: { error: { message: "not the thread owner", code: 100, error_subcode: 2534037 } } });
+    await send();
+    assert.equal((await job("DM_REPLY")).status, "FAILED");
+    assert.match((await job("DM_REPLY")).last_error, /Another app.*ManyChat.*Conversation routing/);
   });
   it("an ended Instagram connection stops sending", async () => {
     await campaign();
