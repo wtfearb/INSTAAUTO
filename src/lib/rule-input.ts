@@ -1,7 +1,7 @@
 import { query } from "@/db/client";
 import type { AutomationRuleRow, MatchType } from "@/db/types";
-import { fitsPlainText } from "@/lib/flow";
-import { InputError, str } from "@/lib/validate";
+import { fitsLetters, fitsPlainText, FLOW_LIMITS } from "@/lib/flow";
+import { InputError, int, str } from "@/lib/validate";
 
 /** Checks shared by creating and editing a campaign, so an edit can't save what a new one refuses. */
 const MATCH_TYPES: readonly string[] = ["EXACT", "CONTAINS", "STARTS_WITH", "REGEX", "ANY"];
@@ -45,6 +45,20 @@ export function checkPlainDm(
   fitsPlainText(withLink(r.dm_text), "The first DM");
   fitsPlainText(withLink(r.followup_text), "The follow-up");
 }
+
+/** Leaves room for the item names and the order number, which are only known when someone orders. */
+export function parseOrderText(v: unknown): string | null {
+  const t = str(v, "The thank-you", { max: 900 });
+  fitsPlainText(t?.replaceAll("{items}", "x".repeat(100)).replaceAll("{order}", "x".repeat(60)), "The thank-you");
+  return t;
+}
+/** The reminder has a button, and Instagram allows fewer letters above a button. */
+export function parseReminderText(v: unknown): string | null {
+  const t = str(v, "The reminder", { max: 900 });
+  if (t) fitsLetters(t, "The reminder", FLOW_LIMITS.textMax);
+  return t;
+}
+export const parseReminderMinutes = (v: unknown): number => int(v, "The reminder's wait", 1, 1380) ?? 60;
 
 export async function checkProduct(productId: string | null, tenantId: string): Promise<void> {
   if (!productId) return;

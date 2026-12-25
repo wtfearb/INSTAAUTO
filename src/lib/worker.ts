@@ -12,6 +12,7 @@ import {
   sendPublicCommentReply,
 } from "@/lib/meta-api";
 import { getSettings, markIfEnded } from "@/lib/tenant";
+import { reminderStillNeeded } from "@/lib/website-orders";
 
 /** Meta allows about 750 private replies an hour per account, roughly 12.5 a minute. */
 export const HARD_RATE_LIMIT_PER_MIN = 12;
@@ -33,6 +34,7 @@ const GENERIC_BACKOFF_SECONDS = [15, 30, 60];
 const SEND_WINDOW_MS = 45_000;
 /** Call when a request starts: the time after which it must not start another send. */
 export const sendWindow = () => Date.now() + SEND_WINDOW_MS;
+const FOLLOW_UPS = new Set(["FOLLOWUP", "FLOW_STEP", "ORDER_THANKS", "REMINDER"]);
 /** Meta: this comment already has its one private reply. */
 const ALREADY_REPLIED = 10900;
 
@@ -98,7 +100,7 @@ async function markSent(job: OutboundJobRow): Promise<void> {
       await logFunnelEvent(
         {
           tenantId: job.tenant_id,
-          kind: job.payload.kind === "FOLLOWUP" || job.payload.kind === "FLOW_STEP" ? "FOLLOWUP_SENT" : "DM_SENT",
+          kind: FOLLOW_UPS.has(job.payload.kind ?? "") ? "FOLLOWUP_SENT" : "DM_SENT",
           ruleId: job.payload.rule_id ?? null,
           linkToken: job.payload.link_token ?? null,
         },
@@ -259,6 +261,11 @@ export async function drainOutboundJobs(limit = 10, deadline = sendWindow()): Pr
         }
         continue;
       }
+    }
+
+    if (job.payload.kind === "REMINDER" && !(await reminderStillNeeded(job))) {
+      await query(`DELETE FROM outbound_jobs WHERE id = $1`, [job.id]);
+      continue;
     }
 
     // "Sent you a DM!" must be true: the public reply waits for the DM to the same comment.

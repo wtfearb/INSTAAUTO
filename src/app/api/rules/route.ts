@@ -3,9 +3,10 @@ import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
 import { readJson } from "@/lib/admin";
 import { describeMessage, parseFlow, type Flow } from "@/lib/flow";
-import { checkDates, checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
+import { checkDates, checkKeyword, checkPlainDm, checkProduct, parseMatchType, parseOrderText, parseReminderMinutes, parseReminderText } from "@/lib/rule-input";
 import { getPrimaryTenant } from "@/lib/tenant";
 import { bool, destination, errorResponse, InputError, int, isoDate, str, uuidOrNull } from "@/lib/validate";
+import { orderSecret } from "@/lib/website-orders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export async function GET() {
     `SELECT * FROM automation_rules WHERE tenant_id = $1 ORDER BY created_at DESC`,
     [tenant?.id ?? null]
   );
-  return NextResponse.json({ ok: true, rules: res.rows });
+  return NextResponse.json({ ok: true, rules: res.rows, ordersConnected: Boolean(orderSecret()) });
 }
 
 /** Campaign = one post (or all posts) + keyword + first DM + optional follow-up and product. */
@@ -58,8 +59,9 @@ export async function POST(req: NextRequest) {
       `INSERT INTO automation_rules (
          tenant_id, name, media_id, trigger_keyword, match_type, dm_text, followup_text,
          quick_reply_label, public_reply_variants, product_id, auto_send, once_per_user,
-         max_per_hour, starts_at, ends_at, is_active, destination_url, flow, match_phrases)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19)
+         max_per_hour, starts_at, ends_at, is_active, destination_url, flow, match_phrases,
+         order_text, reminder_text, reminder_minutes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21,$22)
        RETURNING *`,
       [
         tenant.id,
@@ -81,6 +83,9 @@ export async function POST(req: NextRequest) {
         destinationUrl,
         flow ? JSON.stringify(flow) : null,
         bool(b.match_phrases, "match_phrases") ?? true,
+        parseOrderText(b.order_text),
+        parseReminderText(b.reminder_text),
+        parseReminderMinutes(b.reminder_minutes),
       ]
     );
     return NextResponse.json({ ok: true, rule: res.rows[0] }, { status: 201 });

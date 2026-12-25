@@ -42,6 +42,10 @@ export interface AutomationRuleRow {
   once_per_user: boolean;
   /** Also answer ready-made phrases like "i want it" (0007). */
   match_phrases: boolean;
+  /** DM after an order on the client's website, and the reminder when there is none (0008). Null: off. */
+  order_text: string | null;
+  reminder_text: string | null;
+  reminder_minutes: number;
   max_per_hour: number | null;
   starts_at: string | null;
   ends_at: string | null;
@@ -87,7 +91,7 @@ export interface OutboundJobPayload {
   rule_id?: string;
   media_id?: string | null;
   link_token?: string | null;
-  kind?: "FIRST_DM" | "FOLLOWUP" | "RULE_DM" | "FLOW_STEP";
+  kind?: "FIRST_DM" | "FOLLOWUP" | "RULE_DM" | "FLOW_STEP" | "ORDER_THANKS" | "REMINDER";
   /** Messages of one flow step share a group and go out in seq order. */
   group?: string;
   seq?: number;

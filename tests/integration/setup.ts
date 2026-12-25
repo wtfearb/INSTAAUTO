@@ -135,6 +135,7 @@ export const setting = async (sql: string) => {
 export const pass = async (minutes: number) => {
   const back = `- interval '${minutes} minutes'`;
   await db.query(`UPDATE outbound_jobs SET scheduled_for = scheduled_for ${back}, created_at = created_at ${back}, sent_at = sent_at ${back}, updated_at = updated_at ${back}`);
+  await db.query(`UPDATE website_orders SET created_at = created_at ${back}`);
   await db.query(`UPDATE tenant_settings SET hold_until = hold_until ${back}, limit_alert_at = limit_alert_at ${back}`);
 };
 /** Runs the sender until nothing more is ready now. */

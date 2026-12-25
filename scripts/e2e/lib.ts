@@ -121,7 +121,7 @@ export async function drain(times = 1) {
 }
 
 export async function resetDb() {
-  await db.query(`TRUNCATE funnel_events, orders, tracked_links, comments, tracked_media, outbound_jobs,
+  await db.query(`TRUNCATE funnel_events, orders, website_orders, tracked_links, comments, tracked_media, outbound_jobs,
     conversations, webhook_events, automation_rules, products, tenant_settings RESTART IDENTITY CASCADE`);
   await stub("/__reset", {});
 }

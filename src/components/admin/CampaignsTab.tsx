@@ -36,6 +36,9 @@ interface FormState {
   starts_at: string;
   ends_at: string;
   is_active: boolean;
+  order_text: string;
+  reminder_text: string;
+  reminder_minutes: string;
   /** Conversation steps; null is the plain first DM with an optional follow-up. */
   flow: Flow | null;
   /** True while choosing a starting template for a new conversation. */
@@ -63,6 +66,9 @@ const EMPTY: FormState = {
   starts_at: "",
   ends_at: "",
   is_active: true,
+  order_text: "",
+  reminder_text: "",
+  reminder_minutes: "60",
   flow: null,
   picking: false,
   kept: null,
@@ -124,6 +130,9 @@ function fromRule(r: AutomationRuleRow): FormState {
     starts_at: toLocalInput(r.starts_at),
     ends_at: toLocalInput(r.ends_at),
     is_active: r.is_active,
+    order_text: r.order_text ?? "",
+    reminder_text: r.reminder_text ?? "",
+    reminder_minutes: String(r.reminder_minutes),
     flow: r.flow ?? null,
     picking: false,
     kept: null,
@@ -135,16 +144,18 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState<FormState | null>(null);
+  const [ordersConnected, setOrdersConnected] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const [r, m] = await Promise.all([
-        api<{ rules: AutomationRuleRow[] }>(`/api/rules`),
+        api<{ rules: AutomationRuleRow[]; ordersConnected: boolean }>(`/api/rules`),
         api<{ media: Post[] }>(`/api/admin/media`).catch(() => ({ media: [] as Post[] })),
       ]);
       setRules(r.rules);
+      setOrdersConnected(r.ordersConnected);
       setPosts(m.media);
       const p = await api<{ products: Product[] }>(`/api/admin/products`).catch(() => ({ products: [] as Product[] }));
       setProducts(p.products);
@@ -186,6 +197,9 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
       starts_at: form.starts_at ? new Date(form.starts_at).toISOString() : null,
       ends_at: form.ends_at ? new Date(form.ends_at).toISOString() : null,
       is_active: form.is_active,
+      order_text: form.order_text || null,
+      reminder_text: form.reminder_text || null,
+      reminder_minutes: form.reminder_minutes ? Number(form.reminder_minutes) : null,
     };
     try {
       if (form.id) {
@@ -364,6 +378,26 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                 <textarea rows={2} className={inputCls} value={form.public_replies} onChange={(e) => set("public_replies", e.target.value)} />
               </Field>
             </div>
+            <div className="space-y-3 rounded-lg border border-zinc-800 p-3 md:col-span-2">
+              <div>
+                <p className="text-sm font-medium text-white">After they open your website</p>
+                <p className="text-[11px] text-zinc-500">
+                  Instagram allows these only if the person tapped a button like “See details” or wrote to you in the last 24 hours. They don&apos;t work with a WhatsApp link.
+                </p>
+                {!ordersConnected && (
+                  <p className="mt-1 text-xs text-amber-300">Your website isn&apos;t connected yet, so these messages won&apos;t be sent. ORDER_API_SECRET is missing in Vercel.</p>
+                )}
+              </div>
+              <Field label="Thank-you after an order" hint="Sent once per order. {name} is their username, {items} what they bought, {order} the order number. Leave empty for none.">
+                <textarea rows={2} className={inputCls} value={form.order_text} onChange={(e) => set("order_text", e.target.value)} placeholder="Thank you for your order, {name}! 🙏 {items} is confirmed. Order no. {order}." />
+              </Field>
+              <Field label="Reminder if they didn’t order" hint="Sent once, with a “Complete my order” button back to the same page. Leave empty for none.">
+                <textarea rows={2} className={inputCls} value={form.reminder_text} onChange={(e) => set("reminder_text", e.target.value)} placeholder="Hi {name}, you haven't completed your purchase yet." />
+              </Field>
+              <Field label="Minutes to wait before the reminder" hint="Counted from when they last opened the link. 1 to 1380 (23 hours).">
+                <input type="number" min={1} max={1380} className={inputCls} value={form.reminder_minutes} onChange={(e) => set("reminder_minutes", e.target.value)} />
+              </Field>
+            </div>
             <Field label="Most DMs per hour for this campaign" hint="Empty means the account limit in Settings.">
               <input type="number" min={1} max={750} className={inputCls} value={form.max_per_hour} onChange={(e) => set("max_per_hour", e.target.value)} />
             </Field>
@@ -413,6 +447,8 @@ export default function CampaignsTab({ storeOn }: { storeOn: boolean }) {
                     {postLabel(r.media_id)}
                     {r.product_id ? " · with product link" : r.destination_url ? " · with link" : ""}
                     {r.flow ? ` · conversation, ${r.flow.steps.length} step${r.flow.steps.length === 1 ? "" : "s"}` : r.followup_text ? " · with follow-up" : ""}
+                    {r.order_text ? " · thank-you after an order" : ""}
+                    {r.reminder_text ? ` · reminder after ${r.reminder_minutes} min` : ""}
                   </p>
                   <p className="text-xs text-zinc-500">{shortText(r.dm_text, 100)}</p>
                 </div>

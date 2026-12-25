@@ -75,7 +75,7 @@ The order page also asks the gateway for the status, so a late or missed webhook
 
 ## 6. Scheduled jobs
 
-Vercel runs `/api/cron/refresh-token` once a day (in `vercel.json`). The two frequent jobs run from Supabase `pg_cron`
+Vercel runs `/api/cron/refresh-token` once a day (in `vercel.json`). The three frequent jobs run from Supabase `pg_cron`
 (or cron-job.org). In Supabase, enable the `pg_cron` and `pg_net` extensions, store the cron secret in Vault as
 `cron_secret`, then run:
 
@@ -88,14 +88,37 @@ select cron.schedule('instaauto-drain', '* * * * *', $$
   );
 $$);
 
-select cron.schedule('instaauto-poll', '*/5 * * * *', $$
+select cron.schedule('instaauto-poll', '* * * * *', $$
   select net.http_get(
     url := 'https://DOMAIN/api/cron/poll-comments',
     headers := jsonb_build_object('Authorization', 'Bearer ' ||
       (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret'))
   );
 $$);
+
+select cron.schedule('instaauto-inbox', '* * * * *', $$
+  select net.http_get(
+    url := 'https://DOMAIN/api/cron/poll-inbox',
+    headers := jsonb_build_object('Authorization', 'Bearer ' ||
+      (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret'))
+  );
+$$);
 ```
+
+### Thank-you and reminder DMs (the client's own website)
+
+A campaign can thank a buyer after an order, and remind a visitor who didn't order (**After they open your website** in
+the campaign form). The website has to report its orders:
+
+1. Make a secret with `openssl rand -hex 32`. Save it as `ORDER_API_SECRET` in both Vercel projects, this app and the
+   website, then redeploy both. Without it neither message is sent.
+2. DM links open the website with `?ia=<code>`. The website keeps the code in the visitor's browser.
+3. After an order, the website's **server** calls `POST https://DOMAIN/api/website-orders` with the header
+   `Authorization: Bearer <ORDER_API_SECRET>` and the body `{ "token": "<code>", "order_id": "VM-1", "items": "Tulsi Ganesha" }`.
+   Never call it from the browser: that would show the secret to everyone. Sending the same order twice is safe.
+
+Instagram only allows these DMs within 24 hours of the person tapping a button like "See details" or writing a message.
+Someone who only comments and opens the link gets neither. A WhatsApp link can't report orders, so it gets no reminder.
 
 ## 7. First run in /admin
 

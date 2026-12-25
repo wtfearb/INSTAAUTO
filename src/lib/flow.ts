@@ -103,7 +103,7 @@ function longest(s: string): string {
     .replaceAll("{link}", "x".repeat(80));
 }
 
-function fitsLetters(s: string | undefined, where: string, max: number): void {
+export function fitsLetters(s: string | undefined, where: string, max: number): void {
   const n = longest(s ?? "").length;
   if (n > max) {
     throw new InputError(`${where} can reach ${n} characters once the name or link is filled in; Instagram allows ${max}`);

@@ -210,6 +210,33 @@ part("Campaigns: post no longer in the list", async () => {
   check("and saving keeps it", (await db.query(`SELECT media_id FROM automation_rules`)).rows[0].media_id === "old_reel");
 });
 
+part("Campaigns: after an order", async () => {
+  const rule = async () => (await db.query(`SELECT order_text, reminder_text, reminder_minutes FROM automation_rules WHERE name = 'Shop'`)).rows[0];
+  await openTab("Campaigns");
+  await b.click("New campaign");
+  check("the wait starts at 60 minutes", (await b.value("Minutes to wait")) === "60", await b.value("Minutes to wait"));
+  check("no warning while the website is connected", !(await b.text()).includes("isn't connected yet"));
+  await b.fill("Name", "Shop");
+  await b.fill("Keyword", "tulsi");
+  await b.fill("Thank-you after an order", "Thanks {name}! {items}, {order}");
+  await b.fill("Reminder if they", "Hi {name}, you haven't completed your purchase yet.");
+  await b.fill("Minutes to wait", "1500");
+  await b.click("Save campaign");
+  check("a wait past 23 hours is refused in plain words", await b.sees("1 to 1380", 2000) && (await b.sees("must be a whole number")), await b.text());
+  await b.fill("Minutes to wait", "5");
+  await b.click("Save campaign");
+  check("both show in the list", (await b.sees("thank-you after an order")) && (await b.sees("reminder after 5 min")), await b.text());
+  check("and are saved", JSON.stringify(await rule()) === JSON.stringify({ order_text: "Thanks {name}! {items}, {order}", reminder_text: "Hi {name}, you haven't completed your purchase yet.", reminder_minutes: 5 }), await rule());
+  await b.click("Edit", "Shop");
+  check("Edit shows them", (await b.value("Thank-you after")) === "Thanks {name}! {items}, {order}" && (await b.value("Minutes to wait")) === "5");
+  await b.fill("Thank-you after an order", "");
+  await b.fill("Reminder if they", "");
+  await b.fill("Minutes to wait", "");
+  await b.click("Save campaign");
+  await b.gone("When a comment");
+  check("emptying them turns them off", JSON.stringify(await rule()) === JSON.stringify({ order_text: null, reminder_text: null, reminder_minutes: 60 }), await rule());
+});
+
 part("Campaigns: conversation", async () => {
   const flowOf = async (name: string) => (await db.query(`SELECT flow, dm_text FROM automation_rules WHERE name = $1`, [name])).rows[0];
   const fresh = async (name: string) => { await b.click("New campaign"); await b.fill("Name", name); await b.fill("Keyword", "link"); };

@@ -3,7 +3,7 @@ import { query } from "@/db/client";
 import type { AutomationRuleRow } from "@/db/types";
 import { readJson } from "@/lib/admin";
 import { parseFlow } from "@/lib/flow";
-import { checkDates, checkKeyword, checkPlainDm, checkProduct, parseMatchType } from "@/lib/rule-input";
+import { checkDates, checkKeyword, checkPlainDm, checkProduct, parseMatchType, parseOrderText, parseReminderMinutes, parseReminderText } from "@/lib/rule-input";
 import { getPrimaryTenant } from "@/lib/tenant";
 import { bool, destination, errorResponse, InputError, int, isoDate, requireId, str, uuidOrNull } from "@/lib/validate";
 
@@ -35,6 +35,9 @@ const EDITABLE: Record<string, (v: unknown) => unknown> = {
   max_per_hour: (v) => int(v, "max_per_hour", 1, 750),
   starts_at: (v) => isoDate(v, "starts_at"),
   ends_at: (v) => isoDate(v, "ends_at"),
+  order_text: parseOrderText,
+  reminder_text: parseReminderText,
+  reminder_minutes: parseReminderMinutes,
 };
 
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
