@@ -236,3 +236,55 @@ describe("checking posts for comments", () => {
     assert.equal(post.last_polled_at, null, "the post is read again next time");
   });
 });
+
+describe("a comment deleted and written again, so the post's comment count stays the same", () => {
+  const now = () => new Date().toISOString();
+  /** Posts as Meta lists them; `lists` holds each post's comments and `read` the posts that were opened. */
+  const posts = (lists: Record<string, { id: string; person: string }[]>, read: string[] = []) => {
+    meta.answer = (c) => {
+      const id = c.path.match(/\/([^/?]+)\/comments/)?.[1];
+      if (id) {
+        read.push(id);
+        return { body: { data: lists[id]!.map((x) => ({ id: x.id, text: "link", timestamp: now(), from: { id: x.person, username: x.person } })) } };
+      }
+      if (c.path.includes("/media?")) return { body: { data: Object.keys(lists).map((m) => ({ id: m, comments_count: lists[m]!.length })) } };
+    };
+    return read;
+  };
+
+  it("is answered at the next check, and only once", async () => {
+    await campaign({ media_id: "post1", once_per_user: false });
+    posts({ post1: [{ id: "c1", person: "p1" }] });
+    await pollTenant(tenant);
+    posts({ post1: [{ id: "c2", person: "p1" }] });
+    assert.equal((await pollTenant(tenant)).enqueued, 1);
+    const again = await pollTenant(tenant);
+    assert.deepEqual([again.enqueued, again.commentsInspected], [0, 0], "comments it knows are left alone");
+    assert.deepEqual((await jobs()).map((j) => j.recipient_ref).sort(), ["c1", "c2"]);
+  });
+  it("is also answered when the campaign covers all posts", async () => {
+    await campaign({ once_per_user: false });
+    posts({ post1: [{ id: "c1", person: "p1" }] });
+    await pollTenant(tenant);
+    posts({ post1: [{ id: "c2", person: "p1" }] });
+    assert.equal((await pollTenant(tenant)).enqueued, 1);
+  });
+  it("costs few calls to Meta: 5 unchanged posts a minute, in turn, and none without a campaign or comments", async (t) => {
+    const lists: Record<string, { id: string; person: string }[]> = { chosen: [{ id: "x", person: "px" }], empty: [] };
+    for (let i = 0; i < 12; i += 1) lists[`post${i}`] = [{ id: `c${i}`, person: `p${i}` }];
+    for (const id of Object.keys(lists)) if (id !== "chosen") await campaign({ media_id: id });
+    await db.query(`INSERT INTO tracked_media (tenant_id, media_id, is_selected) VALUES ($1, 'chosen', TRUE)`, [tenant.id]);
+    posts(lists);
+    await pollTenant(tenant);
+    const start = Date.now();
+    const seen = new Set<string>();
+    for (let minute = 0; minute < 3; minute += 1) {
+      t.mock.method(Date, "now", () => start + minute * 60_000);
+      const read = posts(lists);
+      await pollTenant(tenant);
+      assert.ok(read.length <= 5, `${read.length} posts read in one check`);
+      read.forEach((r) => seen.add(r));
+    }
+    assert.deepEqual([...seen].sort(), Object.keys(lists).filter((k) => k.startsWith("post")).sort());
+  });
+});

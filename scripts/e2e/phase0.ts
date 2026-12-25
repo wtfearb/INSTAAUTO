@@ -155,7 +155,7 @@ async function main() {
   const matched = Number((await db.query(`SELECT COUNT(*) FROM comments WHERE media_id = 'media_9' AND status IN ('QUEUED', 'SENT')`)).rows[0].count);
   check("65 matching comments queued or already sent", matched === 65, matched);
   const poll2 = await cron(`/api/cron/poll-comments`);
-  check("second poll skips the unchanged post", poll2.json?.summary?.mediaPolled === 0, poll2.json);
+  check("second poll handles no comment again", poll2.json?.summary?.commentsInspected === 0 && poll2.json?.summary?.enqueued === 0, poll2.json);
 
   console.log("Pace limit");
   const d = await drain();
